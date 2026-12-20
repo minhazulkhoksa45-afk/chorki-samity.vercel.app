@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import {
   CashEntryRecord,
   DEFAULT_CONFIG,
@@ -19,10 +27,11 @@ import {
   isWeeklyEntryEmpty,
   latestFridayIso,
   memberDocId,
+  normalizeLoginIdentifier,
   parseLegacyBackupJson,
   toBnDigits,
 } from './domain/samityMath';
-import { auth, googleProvider, testFirestoreConnection } from './firebase/config';
+import { auth, clearDriveAccessToken, googleProvider, testFirestoreConnection } from './firebase/config';
 import {
   addAuditLogDoc,
   batchSaveWeeklyEntries,
@@ -39,6 +48,7 @@ import {
   resolveUserAccess,
   saveConfigDoc,
   saveWeeklyEntryDoc,
+  submitAccessRequest,
   upsertCashEntryDoc,
   upsertMemberDoc,
   upsertOfficerDoc,
@@ -93,6 +103,24 @@ function parseFriendlyError(err: unknown): string {
   if (lower.includes('popup-closed-by-user')) return 'লগইন উইন্ডো বন্ধ করা হয়েছে।';
   if (lower.includes('popup-blocked')) return 'ব্রাউজারে পপআপ ব্লক করা হয়েছে। অনুগ্রহ করে অনুমতি দিন।';
   if (lower.includes('unauthorized-domain')) return 'এই ডোমেইনটি Firebase Auth-এ অনুমোদিত নয়।';
+  if (lower.includes('invalid-credential') || lower.includes('wrong-password') || lower.includes('user-not-found')) {
+    return 'মোবাইল নাম্বার/ইমেইল অথবা পাসওয়ার্ড সঠিক নয়।';
+  }
+  if (lower.includes('email-already-in-use')) {
+    return 'এই মোবাইল নাম্বার বা ইমেইল দিয়ে আগেই অ্যাকাউন্ট খোলা হয়েছে। অনুগ্রহ করে "প্রবেশ করুন" অংশ থেকে লগইন করুন।';
+  }
+  if (lower.includes('weak-password')) {
+    return 'পাসওয়ার্ডটি কমপক্ষে ৬ অক্ষরের হতে হবে।';
+  }
+  if (lower.includes('too-many-requests')) {
+    return 'অনেকবার ভুল চেষ্টা হয়েছে। অনুগ্রহ করে কয়েক মিনিট পরে আবার চেষ্টা করুন।';
+  }
+  if (lower.includes('operation-not-allowed')) {
+    return 'Firebase Console → Authentication → Sign-in method থেকে "Email/Password" চালু করা হয়নি।';
+  }
+  if (lower.includes('invalid-email')) {
+    return 'সঠিক মোবাইল নাম্বার অথবা ইমেইল লিখুন।';
+  }
   return raw || 'একটি ত্রুটি ঘটেছে।';
 }
 
@@ -100,6 +128,7 @@ function ChorkiApp() {
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [access, setAccess] = useState<ResolvedUserAccess | null>(null);
 
   const [isDemoMode, setIsDemoMode] = useState(() => {
@@ -157,6 +186,7 @@ function ChorkiApp() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
+        clearDriveAccessToken();
         setAccess(null);
         setPortalData(null);
         setAuthReady(true);
@@ -191,10 +221,89 @@ function ChorkiApp() {
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
     setAuthError(null);
+    setAuthNotice(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setAuthError(parseFriendlyError(err));
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePasswordSignIn = async (identifier: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const normalized = normalizeLoginIdentifier(identifier);
+      await signInWithEmailAndPassword(auth, normalized.authEmail, password);
+    } catch (err) {
+      setAuthError(parseFriendlyError(err));
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePasswordSignUp = async (fullName: string, identifier: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const cleanName = fullName.trim();
+      if (!cleanName) throw new Error('অনুগ্রহ করে আপনার পূর্ণ নাম লিখুন।');
+      if (password.length < 6) throw new Error('পাসওয়ার্ডটি কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      const normalized = normalizeLoginIdentifier(identifier);
+      const cred = await createUserWithEmailAndPassword(auth, normalized.authEmail, password);
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      await submitAccessRequest(cred.user, normalized, cleanName);
+      setAuthNotice('আপনার অ্যাকাউন্ট তৈরি ও অনুমোদনের অনুরোধ পাঠানো হয়েছে।');
+    } catch (err) {
+      setAuthError(parseFriendlyError(err));
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async (identifier: string) => {
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const normalized = normalizeLoginIdentifier(identifier);
+      if (normalized.loginType === 'phone') {
+        setAuthNotice('মোবাইল নাম্বারের পাসওয়ার্ড ভুলে গেলে অনুগ্রহ করে সমিতির অ্যাডমিনের সাথে যোগাযোগ করুন।');
+        return;
+      }
+      setAuthBusy(true);
+      await sendPasswordResetEmail(auth, normalized.authEmail);
+      setAuthNotice(`${normalized.loginId} ঠিকানায় পাসওয়ার্ড রিসেটের লিংক পাঠানো হয়েছে। ইনবক্স/স্প্যাম চেক করুন।`);
+    } catch (err) {
+      setAuthError(parseFriendlyError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRefreshAccess = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const resolved = await resolveUserAccess(user);
+      setAccess(resolved);
+      if (resolved.role === 'admin' || resolved.role === 'officer') {
+        setIsDemoMode(false);
+        const loaded = await loadStaffSamityState();
+        setSamityState(loaded);
+        setSelectedFridayIso(latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined));
+      } else if (resolved.role === 'member' && resolved.memberId) {
+        setIsDemoMode(false);
+        const pData = await loadMemberPortalData(resolved.memberId);
+        setPortalData(pData);
+      } else {
+        setAuthError('আপনার অনুরোধটি এখনো অনুমোদন করা হয়নি। অ্যাডমিন অনুমোদন করার পর আবার চেষ্টা করুন।');
+      }
+    } catch (err) {
+      setAuthError(parseFriendlyError(err));
+    } finally {
       setAuthBusy(false);
     }
   };
@@ -208,22 +317,15 @@ function ChorkiApp() {
     }
     try {
       await signOut(auth);
+      clearDriveAccessToken();
       setAccess(null);
       setPortalData(null);
+      setAuthError(null);
+      setAuthNotice(null);
       setActiveTab('dashboard');
     } catch (err) {
       notify(parseFriendlyError(err), 'err');
     }
-  };
-
-  const handleStartDemo = () => {
-    const demo = loadSavedDemoState();
-    setSamityState(demo);
-    setSelectedFridayIso(OFFICIAL_START_ISO);
-    setIsDemoMode(true);
-    setDemoMemberPreview(false);
-    setActiveTab('dashboard');
-    setAuthError(null);
   };
 
   const effectiveIsAdmin = isDemoMode || access?.role === 'admin';
@@ -613,17 +715,21 @@ function ChorkiApp() {
     );
   }
 
-  // Unauthenticated or unassigned user -> Sign-In Screen
+  // Unauthenticated or unassigned user -> Clean Sign-In Screen
   if (!isDemoMode && (!access || access.role === 'none')) {
     return (
       <>
         <SignInView
           busy={authBusy}
           errorMessage={authError}
-          unassignedEmail={access?.role === 'none' ? access.email : null}
+          noticeMessage={authNotice}
+          unassignedLabel={access?.role === 'none' ? (access.loginLabel || access.email) : null}
           onGoogleSignIn={handleGoogleSignIn}
+          onPasswordSignIn={handlePasswordSignIn}
+          onPasswordSignUp={handlePasswordSignUp}
+          onPasswordReset={handlePasswordReset}
+          onRefreshAccess={handleRefreshAccess}
           onSignOut={handleSignOut}
-          onStartDemo={handleStartDemo}
         />
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
       </>
@@ -697,6 +803,7 @@ function ChorkiApp() {
           <SettingsView
             state={samityState}
             isAdmin={effectiveIsAdmin}
+            isDemo={isDemoMode}
             collectorName={collectorName}
             onSaveConfig={handleSaveConfig}
             onSaveOfficer={handleSaveOfficer}

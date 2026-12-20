@@ -125,6 +125,39 @@
         "createdBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "who", "whoEmail", "action", "detail", "createdAt", "createdBy"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Self-submitted account approval request for mobile/email password logins (contains no role field)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "loginId": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "loginType": { "type": "string", "enum": ["phone", "email"] },
+        "authEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "requestedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "loginId", "loginType", "authEmail", "requestedName", "createdAt"]
+    },
+    "UidAccess": {
+      "title": "UidAccess",
+      "description": "Admin/staff-issued UID-bound role and passbook link for mobile/email password accounts",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "loginId": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "loginType": { "type": "string", "enum": ["phone", "email"] },
+        "role": { "type": "string", "enum": ["officer", "member"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "officerRole": { "type": "string", "enum": ["সভাপতি", "সাধারণ সম্পাদক", "ক্যাশিয়ার", "কোষাধ্যক্ষ", ""] },
+        "memberId": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "loginId", "loginType", "role", "displayName", "officerRole", "memberId", "memberName", "active", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -155,6 +188,14 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "AuditLog" },
       "description": "Immutable cooperative activity audit log"
+    },
+    "/accessRequests/{reqUid}": {
+      "schema": { "$ref": "AccessRequest" },
+      "description": "Pending login approval requests keyed by Firebase Auth UID"
+    },
+    "/uidAccess/{targetUid}": {
+      "schema": { "$ref": "UidAccess" },
+      "description": "UID-bound access grants for approved mobile/email password users"
     }
   }
 }

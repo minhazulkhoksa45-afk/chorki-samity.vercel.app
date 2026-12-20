@@ -137,6 +137,15 @@ export function MembersView({
     return computeMemberLedger(selectedMember, entries, state.config);
   }, [selectedMember, state.entriesByMember, state.config]);
 
+  const ledgersByMemberId = useMemo(() => {
+    const map: Record<number, { totalSavings: number; loanBalance: number }> = {};
+    for (const m of state.members) {
+      const l = computeMemberLedger(m, state.entriesByMember[memberDocId(m.id)], state.config);
+      map[m.id] = { totalSavings: l.totalSavings, loanBalance: l.loanBalance };
+    }
+    return map;
+  }, [state.members, state.entriesByMember, state.config]);
+
   const submitMemberForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = form.name.trim();
@@ -630,11 +639,7 @@ export function MembersView({
                 member.currentShares
               );
               const pageNo = getMemberLedgerPage(member);
-              const ledger = computeMemberLedger(
-                member,
-                state.entriesByMember[memberDocId(member.id)],
-                state.config
-              );
+              const ledgerSummary = ledgersByMemberId[member.id] || { totalSavings: 0, loanBalance: 0 };
 
               return (
                 <li
@@ -664,7 +669,7 @@ export function MembersView({
                       )}
                     </div>
                     <p className="text-xs text-[#54665c] tabular-nums-bn">
-                      পিতা/স্বামী: {member.guardian || '—'} · মোবাইল: {member.phone ? toBnDigits(member.phone) : '—'} · {toBnDigits(currentEffectiveShares)} শেয়ার · সঞ্চয় {formatBnMoney(ledger.totalSavings)} · ঋণ বাকি {formatBnMoney(ledger.loanBalance)}
+                      পিতা/স্বামী: {member.guardian || '—'} · মোবাইল: {member.phone ? toBnDigits(member.phone) : '—'} · {toBnDigits(currentEffectiveShares)} শেয়ার · সঞ্চয় {formatBnMoney(ledgerSummary.totalSavings)} · ঋণ বাকি {formatBnMoney(ledgerSummary.loanBalance)}
                     </p>
                     {member.linkedEmail && (
                       <p className="text-[11px] text-[#0e5a36]">গ্রাহক পাসবই ইমেইল: {member.linkedEmail}</p>

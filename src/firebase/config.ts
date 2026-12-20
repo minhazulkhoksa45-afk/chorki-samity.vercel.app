@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -8,8 +8,42 @@ const app = initializeApp(firebaseConfig);
 // CRITICAL: Explicit firestoreDatabaseId required for provisioned Enterprise database
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+// Regular sign-in provider (no Workspace scopes forced on read-only members)
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Minimal Google Workspace Drive scope for app-created backup files only
+export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+
+const driveProvider = new GoogleAuthProvider();
+for (const scope of DRIVE_SCOPES) {
+  driveProvider.addScope(scope);
+}
+driveProvider.setCustomParameters({ prompt: 'select_account' });
+
+// STRICTLY in-memory access token cache (never stored in localStorage or sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+}
+
+export async function connectGoogleDrive(): Promise<string> {
+  const result = auth.currentUser
+    ? await reauthenticateWithPopup(auth.currentUser, driveProvider)
+    : await signInWithPopup(auth, driveProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Google Drive অনুমতি টোকেন পাওয়া যায়নি। পুনরায় চেষ্টা করুন।');
+  }
+  cachedDriveAccessToken = credential.accessToken;
+  return cachedDriveAccessToken;
+}
 
 export async function testFirestoreConnection(): Promise<boolean> {
   try {

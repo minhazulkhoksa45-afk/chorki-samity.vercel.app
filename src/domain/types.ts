@@ -33,6 +33,28 @@ export interface OfficerRecord {
   active: boolean;
 }
 
+export interface AccessRequestRecord {
+  uid: string;
+  loginId: string; // normalized BD phone (01XXXXXXXXX) or lowercase email
+  loginType: 'phone' | 'email';
+  authEmail: string; // real email or synthetic phone.<digits>@chorki.samity.local
+  requestedName: string;
+  createdAtMs: number;
+}
+
+export interface UidAccessRecord {
+  uid: string;
+  loginId: string;
+  loginType: 'phone' | 'email';
+  role: 'officer' | 'member';
+  displayName: string;
+  officerRole?: OfficerRole;
+  memberId?: string;
+  memberName?: string;
+  active: boolean;
+  updatedAtMs: number;
+}
+
 export interface MemberRecord {
   id: number;
   code: string;

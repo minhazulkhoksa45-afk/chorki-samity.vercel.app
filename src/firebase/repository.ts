@@ -1,6 +1,7 @@
 import { User } from 'firebase/auth';
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
@@ -16,6 +17,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AccessRequestRecord,
   AuditLogRecord,
   BOOTSTRAPPED_ADMIN_EMAIL,
   CashEntryRecord,
@@ -26,10 +28,11 @@ import {
   SamityConfig,
   SamityState,
   SCHEMA_LIMITS,
+  UidAccessRecord,
   UserAccessRole,
   WeeklyEntryRecord,
 } from '../domain/types';
-import { emailToKey, isValidIso, memberDocId, round2 } from '../domain/samityMath';
+import { emailToKey, isValidIso, memberDocId, NormalizedLoginId, PHONE_AUTH_DOMAIN, round2 } from '../domain/samityMath';
 import { auth, db } from './config';
 import { handleFirestoreError, OperationType } from './errors';
 
@@ -37,9 +40,11 @@ export interface ResolvedUserAccess {
   role: UserAccessRole;
   displayName: string;
   email: string;
+  loginLabel: string;
   officerRole?: OfficerRole;
   memberId?: string;
   memberName?: string;
+  authMethod?: 'google' | 'password';
 }
 
 function makeDocId(prefix: string): string {
@@ -91,105 +96,181 @@ function sanitizeShareHistory(member: MemberRecord) {
   }));
 }
 
+function formatDisplayLoginId(authEmail: string): string {
+  const lower = (authEmail || '').trim().toLowerCase();
+  const phonePrefix = 'phone.';
+  const phoneSuffix = `@${PHONE_AUTH_DOMAIN}`;
+  if (lower.startsWith(phonePrefix) && lower.endsWith(phoneSuffix)) {
+    return lower.slice(phonePrefix.length, -phoneSuffix.length);
+  }
+  return lower;
+}
+
 /**
- * Determine whether the signed-in Google user is the Admin, one of the 4 Officers,
- * a linked read-only Member/Customer, or unassigned.
+ * Determine whether the signed-in user (Google OR Mobile/Email Password) is
+ * Admin, an Officer, a linked read-only Member/Customer, or pending approval.
+ * All lookups run IN PARALLEL for instant sign-in.
  */
 export async function resolveUserAccess(user: User): Promise<ResolvedUserAccess> {
   const email = (user.email || '').trim().toLowerCase();
-  const baseName = (user.displayName || email.split('@')[0] || 'ব্যবহারকারী').slice(0, 80);
+  const loginLabel = formatDisplayLoginId(email);
+  const baseName = (user.displayName || loginLabel.split('@')[0] || 'ব্যবহারকারী').slice(0, 80);
+  const isPasswordUser = user.providerData.some((p) => p.providerId === 'password');
+  const authMethod: 'google' | 'password' = isPasswordUser && !user.providerData.some((p) => p.providerId === 'google.com')
+    ? 'password'
+    : 'google';
 
-  if (!email || !user.emailVerified) {
-    return { role: 'none', displayName: baseName, email };
-  }
-
-  if (email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+  // Admin strictly requires verified email (prevents unverified password spoofing)
+  if (email && user.emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
     return {
       role: 'admin',
       displayName: baseName,
       email,
+      loginLabel,
       officerRole: 'সভাপতি',
+      authMethod,
     };
   }
 
-  const key = emailToKey(email);
+  const key = email ? emailToKey(email) : '';
 
-  // Check if authorized as one of the 4 managing officers
-  try {
-    const officerSnap = await getDoc(doc(db, 'officers', key));
-    if (officerSnap.exists()) {
-      const data = officerSnap.data() as Partial<OfficerRecord>;
-      if (data.active === true) {
+  const [uidAccessSnap, officerSnap, portalSnap] = await Promise.all([
+    getDoc(doc(db, 'uidAccess', user.uid)).catch((err) => {
+      console.warn('uidAccess lookup skipped:', err instanceof Error ? err.message : err);
+      return null;
+    }),
+    user.emailVerified && key
+      ? getDoc(doc(db, 'officers', key)).catch((err) => {
+          console.warn('Officer lookup skipped:', err instanceof Error ? err.message : err);
+          return null;
+        })
+      : Promise.resolve(null),
+    user.emailVerified && key
+      ? getDoc(doc(db, 'memberPortal', key)).catch((err) => {
+          console.warn('Member portal lookup skipped:', err instanceof Error ? err.message : err);
+          return null;
+        })
+      : Promise.resolve(null),
+  ]);
+
+  // 1. UID-bound grant (works for mobile/password & email/password approved by Admin/Staff)
+  if (uidAccessSnap && uidAccessSnap.exists()) {
+    const d = uidAccessSnap.data() as Partial<UidAccessRecord>;
+    if (d.active === true) {
+      if (d.role === 'officer') {
         return {
           role: 'officer',
-          displayName: data.name || baseName,
+          displayName: d.displayName || baseName,
           email,
-          officerRole: (data.role as OfficerRole) || 'ক্যাশিয়ার',
+          loginLabel: d.loginId || loginLabel,
+          officerRole: (d.officerRole as OfficerRole) || 'ক্যাশিয়ার',
+          authMethod,
         };
       }
-    }
-  } catch (err) {
-    // Expected permission-denied if not officer; continue checking memberPortal
-    console.warn('Officer lookup skipped:', err instanceof Error ? err.message : err);
-  }
-
-  // Check if linked to a customer/member read-only passbook
-  try {
-    const portalSnap = await getDoc(doc(db, 'memberPortal', key));
-    if (portalSnap.exists()) {
-      const data = portalSnap.data() as {
-        active?: boolean;
-        memberId?: string;
-        memberName?: string;
-      };
-      if (data.active === true && data.memberId) {
+      if (d.role === 'member' && d.memberId) {
         return {
           role: 'member',
-          displayName: data.memberName || baseName,
+          displayName: d.memberName || d.displayName || baseName,
           email,
-          memberId: data.memberId,
-          memberName: data.memberName || baseName,
+          loginLabel: d.loginId || loginLabel,
+          memberId: d.memberId,
+          memberName: d.memberName || d.displayName || baseName,
+          authMethod,
         };
       }
     }
-  } catch (err) {
-    console.warn('Member portal lookup skipped:', err instanceof Error ? err.message : err);
   }
 
-  return { role: 'none', displayName: baseName, email };
+  // 2. Verified Google officer
+  if (officerSnap && officerSnap.exists()) {
+    const data = officerSnap.data() as Partial<OfficerRecord>;
+    if (data.active === true) {
+      return {
+        role: 'officer',
+        displayName: data.name || baseName,
+        email,
+        loginLabel,
+        officerRole: (data.role as OfficerRole) || 'ক্যাশিয়ার',
+        authMethod,
+      };
+    }
+  }
+
+  // 3. Verified Google customer/member read-only passbook
+  if (portalSnap && portalSnap.exists()) {
+    const data = portalSnap.data() as {
+      active?: boolean;
+      memberId?: string;
+      memberName?: string;
+    };
+    if (data.active === true && data.memberId) {
+      return {
+        role: 'member',
+        displayName: data.memberName || baseName,
+        email,
+        loginLabel,
+        memberId: data.memberId,
+        memberName: data.memberName || baseName,
+        authMethod,
+      };
+    }
+  }
+
+  return { role: 'none', displayName: baseName, email, loginLabel, authMethod };
 }
 
 /**
- * Load full cooperative state for Admin / Officers (quota-bounded queries).
- * Never seeds mock data into live Firestore.
+ * Load full cooperative state for Admin / Officers in ONE parallel round-trip
+ * using collectionGroup('entries') instead of 102 sequential subcollection queries.
  */
 export async function loadStaffSamityState(): Promise<SamityState> {
-  // 1. Config
+  const [cfgRes, offRes, memRes, entriesRes, expRes, logRes] = await Promise.all([
+    getDoc(doc(db, 'samity', 'config')).catch((err) => {
+      handleFirestoreError(err, OperationType.GET, 'samity/config');
+      return null;
+    }),
+    getDocs(query(collection(db, 'officers'), limit(50))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, 'officers');
+      return null;
+    }),
+    getDocs(query(collection(db, 'members'), limit(300))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, 'members');
+      return null;
+    }),
+    getDocs(query(collectionGroup(db, 'entries'), limit(5000))).catch((err) => {
+      console.warn('collectionGroup entries failed, falling back skipped:', err instanceof Error ? err.message : err);
+      return null;
+    }),
+    getDocs(query(collection(db, 'expenses'), limit(300))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, 'expenses');
+      return null;
+    }),
+    getDocs(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(async () => {
+      return getDocs(query(collection(db, 'auditLogs'), where('action', '!=', ''), limit(80))).catch((innerErr) => {
+        handleFirestoreError(innerErr, OperationType.LIST, 'auditLogs');
+        return null;
+      });
+    }),
+  ]);
+
   let config: SamityConfig = { ...DEFAULT_CONFIG };
-  try {
-    const cfgSnap = await getDoc(doc(db, 'samity', 'config'));
-    if (cfgSnap.exists()) {
-      const d = cfgSnap.data();
-      config = {
-        name: String(d.name || DEFAULT_CONFIG.name),
-        address: String(d.address || DEFAULT_CONFIG.address),
-        established: String(d.established || DEFAULT_CONFIG.established),
-        sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
-        maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
-        finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
-        chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
-        startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
-      };
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, 'samity/config');
+  if (cfgRes && cfgRes.exists()) {
+    const d = cfgRes.data();
+    config = {
+      name: String(d.name || DEFAULT_CONFIG.name),
+      address: String(d.address || DEFAULT_CONFIG.address),
+      established: String(d.established || DEFAULT_CONFIG.established),
+      sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
+      maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
+      finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
+      chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
+      startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
+    };
   }
 
-  // 2. Officers
   const officers: OfficerRecord[] = [];
-  try {
-    const offSnap = await getDocs(query(collection(db, 'officers'), limit(50)));
-    offSnap.forEach((docSnap) => {
+  if (offRes) {
+    offRes.forEach((docSnap) => {
       const d = docSnap.data();
       if (d.email && typeof d.active === 'boolean') {
         officers.push({
@@ -200,15 +281,11 @@ export async function loadStaffSamityState(): Promise<SamityState> {
         });
       }
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'officers');
   }
 
-  // 3. Members
   const members: MemberRecord[] = [];
-  try {
-    const memSnap = await getDocs(query(collection(db, 'members'), limit(300)));
-    memSnap.forEach((docSnap) => {
+  if (memRes) {
+    memRes.forEach((docSnap) => {
       const d = docSnap.data();
       const id = Number(d.id);
       if (!(id > 0)) return;
@@ -229,53 +306,41 @@ export async function loadStaffSamityState(): Promise<SamityState> {
       });
     });
     members.sort((a, b) => a.id - b.id);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'members');
   }
 
-  // 4. Weekly entries per member (bounded per member subcollection)
   const entriesByMember: Record<string, Record<string, WeeklyEntryRecord>> = {};
-  await Promise.all(
-    members.map(async (m) => {
-      const mid = memberDocId(m.id);
-      try {
-        const snap = await getDocs(query(collection(db, 'members', mid, 'entries'), limit(250)));
-        if (snap.empty) return;
-        const map: Record<string, WeeklyEntryRecord> = {};
-        snap.forEach((eDoc) => {
-          const d = eDoc.data();
-          const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
-          if (!isValidIso(iso)) return;
-          map[iso] = {
-            iso,
-            savings: Number(d.savings) || 0,
-            withdraw: Number(d.withdraw) || 0,
-            loanOut: Number(d.loanOut) || 0,
-            loanIn: Number(d.loanIn) || 0,
-            charge: Number(d.charge) || 0,
-            fine: Number(d.fine) || 0,
-            fineWaived: !!d.fineWaived,
-            waivedAmount: Number(d.waivedAmount) || 0,
-            waiveNote: String(d.waiveNote || ''),
-            paid: !!d.paid,
-            covers: Array.isArray(d.covers) ? d.covers.filter(isValidIso) : [],
-            collector: String(d.collector || ''),
-            note: String(d.note || ''),
-            updatedAtMs: toTimestampMs(d.updatedAt),
-          };
-        });
-        entriesByMember[mid] = map;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, `members/${mid}/entries`);
-      }
-    })
-  );
+  if (entriesRes) {
+    entriesRes.forEach((eDoc) => {
+      const parentMemberDoc = eDoc.ref.parent.parent;
+      if (!parentMemberDoc) return;
+      const mid = parentMemberDoc.id;
+      const d = eDoc.data();
+      const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
+      if (!isValidIso(iso)) return;
+      if (!entriesByMember[mid]) entriesByMember[mid] = {};
+      entriesByMember[mid][iso] = {
+        iso,
+        savings: Number(d.savings) || 0,
+        withdraw: Number(d.withdraw) || 0,
+        loanOut: Number(d.loanOut) || 0,
+        loanIn: Number(d.loanIn) || 0,
+        charge: Number(d.charge) || 0,
+        fine: Number(d.fine) || 0,
+        fineWaived: !!d.fineWaived,
+        waivedAmount: Number(d.waivedAmount) || 0,
+        waiveNote: String(d.waiveNote || ''),
+        paid: !!d.paid,
+        covers: Array.isArray(d.covers) ? d.covers.filter(isValidIso) : [],
+        collector: String(d.collector || ''),
+        note: String(d.note || ''),
+        updatedAtMs: toTimestampMs(d.updatedAt),
+      };
+    });
+  }
 
-  // 5. Cashbook income/expense
   const cashEntries: CashEntryRecord[] = [];
-  try {
-    const expSnap = await getDocs(query(collection(db, 'expenses'), limit(300)));
-    expSnap.forEach((docSnap) => {
+  if (expRes) {
+    expRes.forEach((docSnap) => {
       const d = docSnap.data();
       cashEntries.push({
         id: String(d.id || docSnap.id),
@@ -288,17 +353,11 @@ export async function loadStaffSamityState(): Promise<SamityState> {
       });
     });
     cashEntries.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'expenses');
   }
 
-  // 6. Recent audit logs
   const auditLogs: AuditLogRecord[] = [];
-  try {
-    const logSnap = await getDocs(
-      query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))
-    );
-    logSnap.forEach((docSnap) => {
+  if (logRes) {
+    logRes.forEach((docSnap) => {
       const d = docSnap.data();
       auditLogs.push({
         id: String(d.id || docSnap.id),
@@ -309,87 +368,72 @@ export async function loadStaffSamityState(): Promise<SamityState> {
         createdAtMs: toTimestampMs(d.createdAt),
       });
     });
-  } catch (err) {
-    // Fallback without orderBy in case index isn't warm
-    try {
-      const logSnap = await getDocs(query(collection(db, 'auditLogs'), where('action', '!=', ''), limit(80)));
-      logSnap.forEach((docSnap) => {
-        const d = docSnap.data();
-        auditLogs.push({
-          id: String(d.id || docSnap.id),
-          who: String(d.who || ''),
-          whoEmail: String(d.whoEmail || ''),
-          action: String(d.action || ''),
-          detail: String(d.detail || ''),
-          createdAtMs: toTimestampMs(d.createdAt),
-        });
-      });
-      auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
-    } catch (innerErr) {
-      handleFirestoreError(innerErr, OperationType.LIST, 'auditLogs');
-    }
+    auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
   }
 
   return { config, officers, members, entriesByMember, cashEntries, auditLogs };
 }
 
-/** Strictly isolated read-only load for a linked customer/member */
+/** Strictly isolated read-only load for a linked customer/member (parallelized) */
 export async function loadMemberPortalData(memberId: string): Promise<{
   config: SamityConfig;
   member: MemberRecord;
   entries: Record<string, WeeklyEntryRecord>;
 }> {
+  const [cfgSnap, memSnap, entriesSnap] = await Promise.all([
+    getDoc(doc(db, 'samity', 'config')).catch((err) => {
+      handleFirestoreError(err, OperationType.GET, 'samity/config');
+      return null;
+    }),
+    getDoc(doc(db, 'members', memberId)).catch((err) => {
+      handleFirestoreError(err, OperationType.GET, `members/${memberId}`);
+      return null;
+    }),
+    getDocs(query(collection(db, 'members', memberId, 'entries'), limit(250))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, `members/${memberId}/entries`);
+      return null;
+    }),
+  ]);
+
   let config: SamityConfig = { ...DEFAULT_CONFIG };
-  try {
-    const cfgSnap = await getDoc(doc(db, 'samity', 'config'));
-    if (cfgSnap.exists()) {
-      const d = cfgSnap.data();
-      config = {
-        name: String(d.name || DEFAULT_CONFIG.name),
-        address: String(d.address || DEFAULT_CONFIG.address),
-        established: String(d.established || DEFAULT_CONFIG.established),
-        sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
-        maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
-        finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
-        chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
-        startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
-      };
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, 'samity/config');
+  if (cfgSnap && cfgSnap.exists()) {
+    const d = cfgSnap.data();
+    config = {
+      name: String(d.name || DEFAULT_CONFIG.name),
+      address: String(d.address || DEFAULT_CONFIG.address),
+      established: String(d.established || DEFAULT_CONFIG.established),
+      sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
+      maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
+      finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
+      chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
+      startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
+    };
   }
 
-  let member: MemberRecord | null = null;
-  try {
-    const memSnap = await getDoc(doc(db, 'members', memberId));
-    if (!memSnap.exists()) {
-      throw new Error('আপনার সদস্য হিসাবটি পাওয়া যায়নি।');
-    }
-    const d = memSnap.data();
-    const id = Number(d.id);
-    member = {
-      id,
-      code: String(d.code || String(id).padStart(2, '0')),
-      name: String(d.name || ''),
-      guardian: String(d.guardian || ''),
-      phone: String(d.phone || ''),
-      address: String(d.address || ''),
-      linkedEmail: String(d.linkedEmail || '').toLowerCase(),
-      joinedIso: isValidIso(d.joinedIso) ? d.joinedIso : config.startIso,
-      currentShares: Number(d.currentShares) || 1,
-      shareHistory: Array.isArray(d.shareHistory) && d.shareHistory.length > 0
-        ? d.shareHistory
-        : [{ effectiveFrom: config.startIso, shares: Number(d.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
-      inactive: !!d.inactive,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `members/${memberId}`);
+  if (!memSnap || !memSnap.exists()) {
+    throw new Error('আপনার সদস্য হিসাবটি পাওয়া যায়নি।');
   }
+  const md = memSnap.data();
+  const id = Number(md.id);
+  const member: MemberRecord = {
+    id,
+    code: String(md.code || String(id).padStart(2, '0')),
+    name: String(md.name || ''),
+    guardian: String(md.guardian || ''),
+    phone: String(md.phone || ''),
+    address: String(md.address || ''),
+    linkedEmail: String(md.linkedEmail || '').toLowerCase(),
+    joinedIso: isValidIso(md.joinedIso) ? md.joinedIso : config.startIso,
+    currentShares: Number(md.currentShares) || 1,
+    shareHistory: Array.isArray(md.shareHistory) && md.shareHistory.length > 0
+      ? md.shareHistory
+      : [{ effectiveFrom: config.startIso, shares: Number(md.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
+    inactive: !!md.inactive,
+  };
 
   const entries: Record<string, WeeklyEntryRecord> = {};
-  try {
-    const snap = await getDocs(query(collection(db, 'members', memberId, 'entries'), limit(250)));
-    snap.forEach((eDoc) => {
+  if (entriesSnap) {
+    entriesSnap.forEach((eDoc) => {
       const d = eDoc.data();
       const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
       if (!isValidIso(iso)) return;
@@ -411,11 +455,9 @@ export async function loadMemberPortalData(memberId: string): Promise<{
         updatedAtMs: toTimestampMs(d.updatedAt),
       };
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, `members/${memberId}/entries`);
   }
 
-  return { config, member: member!, entries };
+  return { config, member, entries };
 }
 
 function requireUid(): string {
@@ -818,6 +860,186 @@ export async function importOfficialMembersToFirestore(
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'members (official 102 batch)');
     }
+  }
+}
+
+/** Submit a self-registration approval request for a mobile/email password account */
+export async function submitAccessRequest(
+  user: User,
+  normalized: NormalizedLoginId,
+  requestedName: string
+): Promise<void> {
+  const cleanName = String(requestedName || '').trim().slice(0, SCHEMA_LIMITS.NAME_MAX);
+  if (!cleanName) throw new Error('আপনার পূর্ণ নাম লিখুন।');
+  try {
+    await setDoc(doc(db, 'accessRequests', user.uid), {
+      uid: user.uid,
+      loginId: normalized.loginId.slice(0, SCHEMA_LIMITS.EMAIL_MAX),
+      loginType: normalized.loginType,
+      authEmail: normalized.authEmail.slice(0, SCHEMA_LIMITS.EMAIL_MAX),
+      requestedName: cleanName,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `accessRequests/${user.uid}`);
+  }
+}
+
+/** Load pending mobile/email requests and active UID-bound grants for Admin/Staff */
+export async function loadStaffAccessManagement(): Promise<{
+  requests: AccessRequestRecord[];
+  grants: UidAccessRecord[];
+}> {
+  const [reqSnap, grantSnap] = await Promise.all([
+    getDocs(query(collection(db, 'accessRequests'), limit(100))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, 'accessRequests');
+      return null;
+    }),
+    getDocs(query(collection(db, 'uidAccess'), limit(200))).catch((err) => {
+      handleFirestoreError(err, OperationType.LIST, 'uidAccess');
+      return null;
+    }),
+  ]);
+
+  const requests: AccessRequestRecord[] = [];
+  if (reqSnap) {
+    reqSnap.forEach((dSnap) => {
+      const d = dSnap.data();
+      requests.push({
+        uid: String(d.uid || dSnap.id),
+        loginId: String(d.loginId || ''),
+        loginType: d.loginType === 'phone' ? 'phone' : 'email',
+        authEmail: String(d.authEmail || ''),
+        requestedName: String(d.requestedName || ''),
+        createdAtMs: toTimestampMs(d.createdAt),
+      });
+    });
+    requests.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+
+  const grants: UidAccessRecord[] = [];
+  if (grantSnap) {
+    grantSnap.forEach((dSnap) => {
+      const d = dSnap.data();
+      grants.push({
+        uid: String(d.uid || dSnap.id),
+        loginId: String(d.loginId || ''),
+        loginType: d.loginType === 'phone' ? 'phone' : 'email',
+        role: d.role === 'officer' ? 'officer' : 'member',
+        displayName: String(d.displayName || ''),
+        officerRole: d.officerRole ? (d.officerRole as OfficerRole) : undefined,
+        memberId: d.memberId ? String(d.memberId) : undefined,
+        memberName: d.memberName ? String(d.memberName) : undefined,
+        active: d.active !== false,
+        updatedAtMs: toTimestampMs(d.updatedAt),
+      });
+    });
+    grants.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
+  return { requests, grants };
+}
+
+export async function approveAccessAsMember(
+  req: AccessRequestRecord,
+  member: MemberRecord
+): Promise<UidAccessRecord> {
+  const adminUid = requireUid();
+  const mid = memberDocId(member.id);
+  const payload = {
+    uid: req.uid,
+    loginId: req.loginId,
+    loginType: req.loginType,
+    role: 'member' as const,
+    displayName: member.name.slice(0, SCHEMA_LIMITS.NAME_MAX),
+    officerRole: '' as const,
+    memberId: mid,
+    memberName: member.name.slice(0, SCHEMA_LIMITS.NAME_MAX),
+    active: true,
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid,
+  };
+  try {
+    await setDoc(doc(db, 'uidAccess', req.uid), payload);
+    await deleteDoc(doc(db, 'accessRequests', req.uid)).catch(() => {});
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `uidAccess/${req.uid}`);
+  }
+  return {
+    uid: req.uid,
+    loginId: req.loginId,
+    loginType: req.loginType,
+    role: 'member',
+    displayName: member.name,
+    memberId: mid,
+    memberName: member.name,
+    active: true,
+    updatedAtMs: Date.now(),
+  };
+}
+
+export async function approveAccessAsOfficer(
+  req: AccessRequestRecord,
+  officerRole: OfficerRole
+): Promise<UidAccessRecord> {
+  const adminUid = requireUid();
+  const payload = {
+    uid: req.uid,
+    loginId: req.loginId,
+    loginType: req.loginType,
+    role: 'officer' as const,
+    displayName: req.requestedName.slice(0, SCHEMA_LIMITS.NAME_MAX),
+    officerRole,
+    memberId: '',
+    memberName: '',
+    active: true,
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid,
+  };
+  try {
+    await setDoc(doc(db, 'uidAccess', req.uid), payload);
+    await deleteDoc(doc(db, 'accessRequests', req.uid)).catch(() => {});
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `uidAccess/${req.uid}`);
+  }
+  return {
+    uid: req.uid,
+    loginId: req.loginId,
+    loginType: req.loginType,
+    role: 'officer',
+    displayName: req.requestedName,
+    officerRole,
+    active: true,
+    updatedAtMs: Date.now(),
+  };
+}
+
+export async function rejectAccessRequest(uid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'accessRequests', uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `accessRequests/${uid}`);
+  }
+}
+
+export async function toggleUidAccessActive(grant: UidAccessRecord): Promise<void> {
+  const adminUid = requireUid();
+  try {
+    await updateDoc(doc(db, 'uidAccess', grant.uid), {
+      active: !grant.active,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `uidAccess/${grant.uid}`);
+  }
+}
+
+export async function revokeUidAccess(uid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'uidAccess', uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `uidAccess/${uid}`);
   }
 }
 

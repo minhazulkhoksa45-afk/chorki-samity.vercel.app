@@ -81,6 +81,47 @@ export function emailToKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
+export const PHONE_AUTH_DOMAIN = 'chorki.samity.local';
+
+export interface NormalizedLoginId {
+  loginType: 'phone' | 'email';
+  loginId: string; // e.g. '01712345678' or 'user@gmail.com'
+  authEmail: string; // e.g. 'phone.01712345678@chorki.samity.local' or 'user@gmail.com'
+}
+
+/**
+ * Normalize either a Bangladeshi mobile number (01XXXXXXXXX, Bengali or English digits)
+ * or a standard email address for Firebase Authentication.
+ */
+export function normalizeLoginIdentifier(raw: string): NormalizedLoginId {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    throw new Error('মোবাইল নাম্বার অথবা ইমেইল লিখুন।');
+  }
+
+  if (trimmed.includes('@')) {
+    const email = trimmed.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+      throw new Error('সঠিক ইমেইল ঠিকানা লিখুন।');
+    }
+    return { loginType: 'email', loginId: email, authEmail: email };
+  }
+
+  let digits = fromBnDigits(trimmed).replace(/[\s\-()+]/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) {
+    digits = digits.slice(2);
+  }
+  if (!/^01[3-9]\d{8}$/.test(digits)) {
+    throw new Error('সঠিক ১১ সংখ্যার মোবাইল নাম্বার (যেমন 017XXXXXXXX) অথবা ইমেইল লিখুন।');
+  }
+
+  return {
+    loginType: 'phone',
+    loginId: digits,
+    authEmail: `phone.${digits}@${PHONE_AUTH_DOMAIN}`,
+  };
+}
+
 export function memberDocId(id: number): string {
   return `m${String(Math.round(id)).padStart(3, '0')}`;
 }
@@ -667,7 +708,11 @@ export function parseLegacyBackupJson(rawText: string): {
     throw new Error('ব্যাকআপ ফাইলে বৈধ সদস্য তালিকা পাওয়া যায়নি।');
   }
 
-  const startIso = isValidIso(data.startIso) ? data.startIso : DEFAULT_CONFIG.startIso;
+  const startIso = isValidIso(data.startIso)
+    ? data.startIso
+    : isValidIso(data.config?.startIso)
+      ? data.config.startIso
+      : DEFAULT_CONFIG.startIso;
 
   const members: MemberRecord[] = [];
   for (const m of data.members) {

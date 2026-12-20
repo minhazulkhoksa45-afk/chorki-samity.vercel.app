@@ -53,8 +53,33 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/officers/$(emailToKey(userEmail()))).data.active == true;
     }
 
+    function hasUidAccessDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/uidAccess/$(request.auth.uid));
+    }
+
+    function uidAccessData() {
+      return get(/databases/$(database)/documents/uidAccess/$(request.auth.uid)).data;
+    }
+
+    function isUidApprovedOfficer() {
+      return hasUidAccessDoc()
+        && uidAccessData().active == true
+        && uidAccessData().role == 'officer';
+    }
+
+    function isUidApprovedMemberAny() {
+      return hasUidAccessDoc()
+        && uidAccessData().active == true
+        && uidAccessData().role == 'member';
+    }
+
+    function isUidApprovedMember(memberId) {
+      return isUidApprovedMemberAny()
+        && uidAccessData().memberId == memberId;
+    }
+
     function isStaff() {
-      return isAdmin() || isActiveOfficer();
+      return isAdmin() || isActiveOfficer() || isUidApprovedOfficer();
     }
 
     function isNonNegNumber(v) {
@@ -182,6 +207,33 @@ service cloud.firestore {
         && data.createdBy is string && data.createdBy.size() <= 128 && data.createdBy == request.auth.uid;
     }
 
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll(['uid', 'loginId', 'loginType', 'authEmail', 'requestedName', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'loginId', 'loginType', 'authEmail', 'requestedName', 'createdAt'])
+        && isValidId(data.uid) && data.uid == request.auth.uid
+        && data.loginId is string && data.loginId.size() >= 5 && data.loginId.size() <= 160
+        && data.loginType in ['phone', 'email']
+        && data.authEmail is string && data.authEmail.size() >= 5 && data.authEmail.size() <= 160 && data.authEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.requestedName is string && data.requestedName.size() >= 1 && data.requestedName.size() <= 120
+        && data.createdAt == request.time;
+    }
+
+    function isValidUidAccess(data) {
+      return data.keys().hasAll(['uid', 'loginId', 'loginType', 'role', 'displayName', 'officerRole', 'memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['uid', 'loginId', 'loginType', 'role', 'displayName', 'officerRole', 'memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && isValidId(data.uid)
+        && data.loginId is string && data.loginId.size() >= 5 && data.loginId.size() <= 160
+        && data.loginType in ['phone', 'email']
+        && data.role in ['officer', 'member']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.officerRole in ['সভাপতি', 'সাধারণ সম্পাদক', 'ক্যাশিয়ার', 'কোষাধ্যক্ষ', '']
+        && data.memberId is string && data.memberId.size() <= 32
+        && data.memberName is string && data.memberName.size() <= 120
+        && data.active is bool
+        && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
+    }
+
     // ==================== COLLECTIONS ====================
 
     // Startup connectivity check doc (non-PII)
@@ -192,7 +244,7 @@ service cloud.firestore {
 
     // Cooperative global configuration (non-PII rules)
     match /samity/{configId} {
-      allow get: if isValidId(configId) && configId == 'config' && (isStaff() || isVerified());
+      allow get: if isValidId(configId) && configId == 'config' && (isStaff() || isVerified() || isUidApprovedMemberAny());
       allow list: if false;
       allow create: if isValidId(configId) && configId == 'config' && isValidConfig(incoming()) && isAdmin();
       allow update: if isValidId(configId) && configId == 'config' && isValidConfig(incoming()) && isAdmin()
@@ -233,7 +285,9 @@ service cloud.firestore {
     // Cooperative Members (contains PII: strictly staff OR matching verified linkedEmail)
     match /members/{memberId} {
       allow get: if isValidId(memberId) && (
-        isStaff() || (isVerified() && resource.data.linkedEmail != '' && resource.data.linkedEmail == userEmail())
+        isStaff()
+        || isUidApprovedMember(memberId)
+        || (isVerified() && resource.data.linkedEmail != '' && resource.data.linkedEmail == userEmail())
       );
       allow list: if isStaff() || (
         isVerified() && resource.data.linkedEmail != '' && resource.data.linkedEmail == userEmail()
@@ -255,7 +309,9 @@ service cloud.firestore {
       // Master Gate subcollection: weekly Friday ledger entries
       match /entries/{iso} {
         allow get: if isValidId(memberId) && isValidIso(iso) && (
-          isStaff() || (
+          isStaff()
+          || isUidApprovedMember(memberId)
+          || (
             isVerified()
             && exists(/databases/$(database)/documents/members/$(memberId))
             && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail != ''
@@ -263,7 +319,9 @@ service cloud.firestore {
           )
         );
         allow list: if isValidId(memberId) && (
-          isStaff() || (
+          isStaff()
+          || isUidApprovedMember(memberId)
+          || (
             isVerified()
             && exists(/databases/$(database)/documents/members/$(memberId))
             && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail != ''
@@ -303,6 +361,44 @@ service cloud.firestore {
       allow create: if isValidId(logId) && isValidAuditLog(incoming()) && isStaff()
         && incoming().id == logId;
       allow update, delete: if false;
+    }
+    // Collection-group fast read strictly for authorized staff (replaces 102 N+1 reads)
+    match /{path=**}/entries/{iso} {
+      allow list: if isStaff();
+    }
+
+    // Pending mobile/email password account requests (zero role escalation possible)
+    match /accessRequests/{reqUid} {
+      allow get: if isValidId(reqUid) && (isStaff() || (isSignedIn() && request.auth.uid == reqUid));
+      allow list: if isStaff();
+      allow create: if isValidId(reqUid) && isSignedIn() && request.auth.uid == reqUid && isValidAccessRequest(incoming());
+      allow update: if isValidId(reqUid) && isSignedIn() && request.auth.uid == reqUid && isValidAccessRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['loginId', 'loginType', 'authEmail', 'requestedName', 'createdAt']);
+      allow delete: if isValidId(reqUid) && (isStaff() || (isSignedIn() && request.auth.uid == reqUid));
+    }
+
+    // UID-bound approved access grants for mobile/email password logins
+    match /uidAccess/{targetUid} {
+      allow get: if isValidId(targetUid) && (isStaff() || (isSignedIn() && request.auth.uid == targetUid));
+      allow list: if isStaff();
+      allow create: if isValidId(targetUid) && isValidUidAccess(incoming())
+        && incoming().uid == targetUid
+        && (
+          (incoming().role == 'officer' && isAdmin())
+          || (incoming().role == 'member' && isStaff() && isValidId(incoming().memberId) && exists(/databases/$(database)/documents/members/$(incoming().memberId)))
+        );
+      allow update: if isValidId(targetUid) && isValidUidAccess(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['loginId', 'loginType', 'role', 'displayName', 'officerRole', 'memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && (
+          isAdmin()
+          || (isStaff() && existing().role == 'member' && incoming().role == 'member' && isValidId(incoming().memberId) && exists(/databases/$(database)/documents/members/$(incoming().memberId)))
+        );
+      allow delete: if isValidId(targetUid) && (
+        isAdmin()
+        || (isStaff() && existing().role == 'member')
+      );
     }
   }
 }
