@@ -1,0 +1,308 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function emailToKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIso(iso) {
+      return iso is string && iso.size() == 10 && iso.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && userEmail() == 'minhazulkhoksa45@gmail.com';
+    }
+
+    function isActiveOfficer() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/officers/$(emailToKey(userEmail())))
+        && get(/databases/$(database)/documents/officers/$(emailToKey(userEmail()))).data.active == true;
+    }
+
+    function isStaff() {
+      return isAdmin() || isActiveOfficer();
+    }
+
+    function isNonNegNumber(v) {
+      return (v is int || v is float) && v >= 0 && v <= 100000000;
+    }
+
+    function isOptionalEmail(v) {
+      return v is string && v.size() <= 160 && (v == '' || v.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'));
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidConfig(data) {
+      return data.keys().hasAll(['name', 'address', 'established', 'sharePrice', 'maxShares', 'finePerWeek', 'chargePerThousand', 'startIso', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['name', 'address', 'established', 'sharePrice', 'maxShares', 'finePerWeek', 'chargePerThousand', 'startIso', 'updatedAt', 'updatedBy'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 200
+        && data.established is string && data.established.size() >= 2 && data.established.size() <= 40
+        && (data.sharePrice is int || data.sharePrice is float) && data.sharePrice >= 10 && data.sharePrice <= 100000
+        && (data.maxShares is int || data.maxShares is float) && data.maxShares >= 1 && data.maxShares <= 500
+        && isNonNegNumber(data.finePerWeek)
+        && isNonNegNumber(data.chargePerThousand)
+        && isValidIso(data.startIso)
+        && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidOfficer(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.role in ['সভাপতি', 'সাধারণ সম্পাদক', 'ক্যাশিয়ার', 'কোষাধ্যক্ষ']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidShareHistoryItem(item) {
+      return item is map
+        && item.keys().hasAll(['effectiveFrom', 'shares', 'note'])
+        && item.keys().hasOnly(['effectiveFrom', 'shares', 'note'])
+        && isValidIso(item.effectiveFrom)
+        && (item.shares is int || item.shares is float) && item.shares >= 1 && item.shares <= 500
+        && item.note is string && item.note.size() <= 120;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'guardian', 'phone', 'address', 'linkedEmail', 'joinedIso', 'currentShares', 'shareHistory', 'inactive', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'code', 'name', 'guardian', 'phone', 'address', 'linkedEmail', 'joinedIso', 'currentShares', 'shareHistory', 'inactive', 'createdAt', 'updatedAt', 'createdBy'])
+        && (data.id is int || data.id is float) && data.id >= 1 && data.id <= 100000
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 5 && data.code.matches('^[0-9]{2,5}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.guardian is string && data.guardian.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && data.address is string && data.address.size() <= 200
+        && isOptionalEmail(data.linkedEmail)
+        && isValidIso(data.joinedIso)
+        && (data.currentShares is int || data.currentShares is float) && data.currentShares >= 1 && data.currentShares <= 500
+        && data.shareHistory is list && data.shareHistory.size() >= 1 && data.shareHistory.size() <= 30
+        && isValidShareHistoryItem(data.shareHistory[0])
+        && data.inactive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidWeeklyEntry(data) {
+      return data.keys().hasAll(['iso', 'savings', 'withdraw', 'loanOut', 'loanIn', 'charge', 'fine', 'fineWaived', 'waivedAmount', 'waiveNote', 'paid', 'covers', 'collector', 'note', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['iso', 'savings', 'withdraw', 'loanOut', 'loanIn', 'charge', 'fine', 'fineWaived', 'waivedAmount', 'waiveNote', 'paid', 'covers', 'collector', 'note', 'updatedAt', 'updatedBy'])
+        && isValidIso(data.iso)
+        && isNonNegNumber(data.savings)
+        && isNonNegNumber(data.withdraw)
+        && isNonNegNumber(data.loanOut)
+        && isNonNegNumber(data.loanIn)
+        && isNonNegNumber(data.charge)
+        && isNonNegNumber(data.fine)
+        && data.fineWaived is bool
+        && isNonNegNumber(data.waivedAmount)
+        && data.waiveNote is string && data.waiveNote.size() <= 200
+        && data.paid is bool
+        && data.covers is list && data.covers.size() <= 60
+        && (data.covers.size() == 0 || isValidIso(data.covers[0]))
+        && data.collector is string && data.collector.size() <= 80
+        && data.note is string && data.note.size() <= 240
+        && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidPortalLink(data) {
+      return data.keys().hasAll(['email', 'memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['email', 'memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() <= 120
+        && data.active is bool
+        && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidCashEntry(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'amount', 'dateIso', 'collector', 'note', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'type', 'title', 'amount', 'dateIso', 'collector', 'note', 'createdAt', 'updatedAt', 'createdBy'])
+        && isValidId(data.id)
+        && data.type in ['expense', 'income']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000
+        && isValidIso(data.dateIso)
+        && data.collector is string && data.collector.size() <= 80
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'who', 'whoEmail', 'action', 'detail', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'who', 'whoEmail', 'action', 'detail', 'createdAt', 'createdBy'])
+        && isValidId(data.id)
+        && data.who is string && data.who.size() <= 80
+        && data.whoEmail is string && data.whoEmail.size() <= 160
+        && data.action is string && data.action.size() <= 120
+        && data.detail is string && data.detail.size() <= 300
+        && data.createdAt == request.time
+        && data.createdBy is string && data.createdBy.size() <= 128 && data.createdBy == request.auth.uid;
+    }
+
+    // ==================== COLLECTIONS ====================
+
+    // Startup connectivity check doc (non-PII)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Cooperative global configuration (non-PII rules)
+    match /samity/{configId} {
+      allow get: if isValidId(configId) && configId == 'config' && (isStaff() || isVerified());
+      allow list: if false;
+      allow create: if isValidId(configId) && configId == 'config' && isValidConfig(incoming()) && isAdmin();
+      allow update: if isValidId(configId) && configId == 'config' && isValidConfig(incoming()) && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'established', 'sharePrice', 'maxShares', 'finePerWeek', 'chargePerThousand', 'startIso', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    // Authorized officers (the 4 committee managers)
+    match /officers/{officerKey} {
+      allow get: if isValidId(officerKey) && (isAdmin() || (isVerified() && officerKey == emailToKey(userEmail())));
+      allow list: if isStaff();
+      allow create: if isValidId(officerKey) && isValidOfficer(incoming()) && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && officerKey == emailToKey(incoming().email);
+      allow update: if isValidId(officerKey) && isValidOfficer(incoming()) && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+      allow delete: if isValidId(officerKey) && isAdmin();
+    }
+
+    // Member Portal lookup (strictly isolated to owner email or staff)
+    match /memberPortal/{emailKey} {
+      allow get: if isValidId(emailKey) && (isStaff() || (isVerified() && emailKey == emailToKey(userEmail())));
+      allow list: if isStaff();
+      allow create: if isValidId(emailKey) && isValidPortalLink(incoming()) && isStaff()
+        && emailKey == emailToKey(incoming().email)
+        && exists(/databases/$(database)/documents/members/$(incoming().memberId));
+      allow update: if isValidId(emailKey) && isValidPortalLink(incoming()) && isStaff()
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'memberName', 'active', 'updatedAt', 'updatedBy'])
+        && exists(/databases/$(database)/documents/members/$(incoming().memberId));
+      allow delete: if isValidId(emailKey) && isStaff();
+    }
+
+    // Cooperative Members (contains PII: strictly staff OR matching verified linkedEmail)
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (
+        isStaff() || (isVerified() && resource.data.linkedEmail != '' && resource.data.linkedEmail == userEmail())
+      );
+      allow list: if isStaff() || (
+        isVerified() && resource.data.linkedEmail != '' && resource.data.linkedEmail == userEmail()
+      );
+      allow create: if isValidId(memberId) && isValidMember(incoming()) && isStaff()
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(memberId) && isValidMember(incoming()) && isStaff()
+        && incoming().id == existing().id
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'guardian', 'phone', 'address', 'linkedEmail', 'joinedIso', 'currentShares', 'shareHistory', 'inactive', 'updatedAt'])
+        );
+      allow delete: if isValidId(memberId) && isAdmin();
+
+      // Master Gate subcollection: weekly Friday ledger entries
+      match /entries/{iso} {
+        allow get: if isValidId(memberId) && isValidIso(iso) && (
+          isStaff() || (
+            isVerified()
+            && exists(/databases/$(database)/documents/members/$(memberId))
+            && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail != ''
+            && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail == userEmail()
+          )
+        );
+        allow list: if isValidId(memberId) && (
+          isStaff() || (
+            isVerified()
+            && exists(/databases/$(database)/documents/members/$(memberId))
+            && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail != ''
+            && get(/databases/$(database)/documents/members/$(memberId)).data.linkedEmail == userEmail()
+          )
+        );
+        allow create: if isValidId(memberId) && isValidIso(iso) && isValidWeeklyEntry(incoming()) && isStaff()
+          && incoming().iso == iso
+          && exists(/databases/$(database)/documents/members/$(memberId));
+        allow update: if isValidId(memberId) && isValidIso(iso) && isValidWeeklyEntry(incoming()) && isStaff()
+          && incoming().iso == existing().iso
+          && incoming().diff(existing()).affectedKeys().hasOnly(['savings', 'withdraw', 'loanOut', 'loanIn', 'charge', 'fine', 'fineWaived', 'waivedAmount', 'waiveNote', 'paid', 'covers', 'collector', 'note', 'updatedAt', 'updatedBy']);
+        allow delete: if isValidId(memberId) && isValidIso(iso) && isStaff();
+      }
+    }
+
+    // Cooperative cashbook income & expenses
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(expenseId) && isValidCashEntry(incoming()) && isStaff()
+        && incoming().id == expenseId
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(expenseId) && isValidCashEntry(incoming()) && isStaff()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'amount', 'dateIso', 'collector', 'note', 'updatedAt']);
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // Immutable audit trail
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && isStaff()
+        && incoming().id == logId;
+      allow update, delete: if false;
+    }
+  }
+}

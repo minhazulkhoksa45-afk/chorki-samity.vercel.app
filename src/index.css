@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+  --font-sans: "Noto Sans Bengali", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  --color-emerald-brand: #0e5a36;
+  --color-emerald-deep: #093d24;
+  --color-gold-brand: #a17a0a;
+  --color-gold-soft: #fcf5e0;
+  --color-canvas: #f4f7f5;
+  --color-surface: #ffffff;
+  --color-line: #dde5df;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Noto Sans Bengali", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+    background-color: #f4f7f5;
+    color: #14211a;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #0e5a36;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums-bn {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-table-wrap {
+    overflow: visible !important;
+    border: none !important;
+  }
+}

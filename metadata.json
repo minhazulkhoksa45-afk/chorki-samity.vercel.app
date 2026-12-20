@@ -1,0 +1,6 @@
+{
+  "name": "চরকী সঞ্চয় সমিতি",
+  "description": "কমলাপুর, খোকসা, কুষ্টিয়া — সাপ্তাহিক সঞ্চয়, ঋণ, জরিমানা মাফ, শেয়ার পরিবর্তন ও সদস্য পাসবই পরিচালনার অনলাইন ওয়েব অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

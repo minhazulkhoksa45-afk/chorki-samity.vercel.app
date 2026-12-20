@@ -1,0 +1,690 @@
+import React, { useRef, useState } from 'react';
+import {
+  Plus,
+  Trash2,
+  Download,
+  Upload,
+  ShieldCheck,
+  Wallet,
+  Settings2,
+  History,
+} from 'lucide-react';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  CashEntryRecord,
+  OFFICER_ROLES,
+  OfficerRecord,
+  OfficerRole,
+  SamityConfig,
+  SamityState,
+} from '../domain/types';
+import {
+  ALL_FRIDAYS,
+  clampNonNeg,
+  formatBnMoney,
+  formatIsoToBnDate,
+  isValidEmail,
+  parseLegacyBackupJson,
+  toBnDigits,
+  todayIso,
+} from '../domain/samityMath';
+import { createLocalId } from '../firebase/repository';
+import { ConfirmOptions } from './ConfirmDialog';
+
+type SettingsSection = 'cash' | 'officers' | 'rules' | 'backup' | 'logs';
+
+export function SettingsView({
+  state,
+  isAdmin,
+  collectorName,
+  onSaveConfig,
+  onSaveOfficer,
+  onDeleteOfficer,
+  onSaveCashEntry,
+  onDeleteCashEntry,
+  onImportBackup,
+  onLoadOfficialMembers,
+  onRequestConfirm,
+  onNotify,
+}: {
+  state: SamityState;
+  isAdmin: boolean;
+  collectorName: string;
+  onSaveConfig: (config: SamityConfig) => Promise<void>;
+  onSaveOfficer: (officer: OfficerRecord, isUpdate: boolean) => Promise<void>;
+  onDeleteOfficer: (email: string) => Promise<void>;
+  onSaveCashEntry: (entry: CashEntryRecord, isUpdate: boolean) => Promise<void>;
+  onDeleteCashEntry: (id: string) => Promise<void>;
+  onImportBackup: (parsed: ReturnType<typeof parseLegacyBackupJson>) => Promise<void>;
+  onLoadOfficialMembers: () => void;
+  onRequestConfirm: (opts: ConfirmOptions) => void;
+  onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+}) {
+  const [section, setSection] = useState<SettingsSection>('cash');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Cashbook form
+  const [cashForm, setCashForm] = useState({
+    type: 'expense' as 'expense' | 'income',
+    title: '',
+    amount: '',
+    dateIso: todayIso(),
+    note: '',
+  });
+
+  // Officer form
+  const [officerForm, setOfficerForm] = useState({
+    email: '',
+    name: '',
+    role: 'ক্যাশিয়ার' as OfficerRole,
+  });
+
+  // Cooperative rules form
+  const [rulesForm, setRulesForm] = useState({
+    name: state.config.name,
+    address: state.config.address,
+    established: state.config.established,
+    sharePrice: String(state.config.sharePrice),
+    maxShares: String(state.config.maxShares),
+    finePerWeek: String(state.config.finePerWeek),
+    chargePerThousand: String(state.config.chargePerThousand),
+    startIso: state.config.startIso,
+  });
+
+  const handleAddCash = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = cashForm.title.trim();
+    const amount = clampNonNeg(cashForm.amount);
+    if (!title || !(amount > 0)) {
+      onNotify('বিবরণ এবং সঠিক টাকার পরিমাণ লিখুন।', 'err');
+      return;
+    }
+    const record: CashEntryRecord = {
+      id: createLocalId(cashForm.type === 'income' ? 'inc' : 'exp'),
+      type: cashForm.type,
+      title,
+      amount,
+      dateIso: cashForm.dateIso,
+      collector: collectorName,
+      note: cashForm.note.trim().slice(0, 240),
+    };
+    setCashForm({ ...cashForm, title: '', amount: '', note: '' });
+    await onSaveCashEntry(record, false);
+    onNotify(`${cashForm.type === 'income' ? 'আয়' : 'খরচ'} নথিভুক্ত হয়েছে।`);
+  };
+
+  const handleAddOfficer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = officerForm.email.trim().toLowerCase();
+    const name = officerForm.name.trim();
+    if (!email || !isValidEmail(email)) {
+      onNotify('একটি সঠিক গুগল ইমেইল লিখুন।', 'err');
+      return;
+    }
+    if (!name) {
+      onNotify('পরিচালকের নাম লিখুন।', 'err');
+      return;
+    }
+    const exists = state.officers.some((o) => o.email.toLowerCase() === email);
+    setOfficerForm({ email: '', name: '', role: 'ক্যাশিয়ার' });
+    await onSaveOfficer({ email, name, role: officerForm.role, active: true }, exists);
+    onNotify(`${name} (${officerForm.role}) সংরক্ষিত হয়েছে।`);
+  };
+
+  const handleSaveRules = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: SamityConfig = {
+      name: rulesForm.name.trim() || state.config.name,
+      address: rulesForm.address.trim() || state.config.address,
+      established: rulesForm.established.trim() || state.config.established,
+      sharePrice: Math.max(10, clampNonNeg(rulesForm.sharePrice)),
+      maxShares: Math.max(1, Math.min(500, Math.round(clampNonNeg(rulesForm.maxShares)))),
+      finePerWeek: clampNonNeg(rulesForm.finePerWeek),
+      chargePerThousand: clampNonNeg(rulesForm.chargePerThousand),
+      startIso: rulesForm.startIso,
+    };
+    await onSaveConfig(next);
+    onNotify('সমিতির নিয়মাবলী হালনাগাদ হয়েছে।');
+  };
+
+  const handleExportJson = () => {
+    const payload = {
+      format: 'chorki-web-v1',
+      exportedAt: new Date().toISOString(),
+      data: state,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chorki-backup-${todayIso()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('সম্পূর্ণ JSON ব্যাকআপ ডাউনলোড হয়েছে।');
+  };
+
+  const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseLegacyBackupJson(text);
+      onRequestConfirm({
+        title: 'ব্যাকআপ ইমপোর্ট করবেন?',
+        description: `এই ফাইলে ${toBnDigits(parsed.members.length)} জন সদস্য, ${toBnDigits(parsed.cashEntries.length)}টি ক্যাশ এন্ট্রি এবং শুরুর তারিখ ${formatIsoToBnDate(parsed.startIso)} পাওয়া গেছে।\n\nএগুলো বর্তমান তালিকায় যুক্ত/হালনাগাদ হবে।`,
+        confirmLabel: 'হ্যাঁ, ইমপোর্ট করুন',
+        onConfirm: async () => {
+          await onImportBackup(parsed);
+          onNotify(`${toBnDigits(parsed.members.length)} জন সদস্যের ব্যাকআপ সফলভাবে ইমপোর্ট হয়েছে।`);
+        },
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'ব্যাকআপ ফাইল পড়া যায়নি।', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const totalIncome = state.cashEntries.filter((c) => c.type === 'income').reduce((s, c) => s + c.amount, 0);
+  const totalExpense = state.cashEntries.filter((c) => c.type === 'expense').reduce((s, c) => s + c.amount, 0);
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-bold text-[#14211a]">ক্যাশ ও সেটিংস</h2>
+        <p className="text-sm text-[#4a5d52] mt-0.5">
+          আয়-ব্যয় হিসাব, ৪ জন পরিচালক ব্যবস্থাপনা, সমিতির নিয়মাবলী, পুরনো ব্যাকআপ ইমপোর্ট ও কার্যবিবরণী।
+        </p>
+      </div>
+
+      {/* Section Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#dde5df] pb-3">
+        {(
+          [
+            { id: 'cash', label: 'আয় ও খরচ', icon: Wallet },
+            { id: 'officers', label: '৪ পরিচালক ও প্রবেশাধিকার', icon: ShieldCheck },
+            { id: 'rules', label: 'সমিতির নিয়মাবলী', icon: Settings2 },
+            { id: 'backup', label: 'ব্যাকআপ ও ইমপোর্ট', icon: Download },
+            { id: 'logs', label: 'কার্যবিবরণী', icon: History },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = section === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSection(tab.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-[#0e5a36] text-white'
+                  : 'bg-white border border-[#dde5df] text-[#35483d] hover:bg-[#eef3ef]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1. Cashbook Section */}
+      {section === 'cash' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form onSubmit={handleAddCash} className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 space-y-3.5 h-fit">
+            <h3 className="text-base font-bold text-[#14211a]">নতুন আয় / খরচ লিখুন</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCashForm((f) => ({ ...f, type: 'expense' }))}
+                className={`py-2 rounded-lg text-xs font-semibold border ${
+                  cashForm.type === 'expense'
+                    ? 'bg-[#fef3f2] border-[#f0aba5] text-[#9e2a20]'
+                    : 'bg-white border-[#dde5df] text-[#4a5d52]'
+                }`}
+              >
+                খরচ (ব্যয়)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCashForm((f) => ({ ...f, type: 'income' }))}
+                className={`py-2 rounded-lg text-xs font-semibold border ${
+                  cashForm.type === 'income'
+                    ? 'bg-[#eef7f1] border-[#9fd0b4] text-[#0e5a36]'
+                    : 'bg-white border-[#dde5df] text-[#4a5d52]'
+                }`}
+              >
+                অন্যান্য আয়
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">বিবরণ *</label>
+              <input
+                type="text"
+                required
+                maxLength={200}
+                value={cashForm.title}
+                onChange={(e) => setCashForm((f) => ({ ...f, title: e.target.value }))}
+                placeholder="যেমন: রেজিস্টার খাতা ক্রয় / ভর্তি ফর্ম ফি"
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#35483d] mb-1">টাকা *</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  step="0.5"
+                  value={cashForm.amount}
+                  onChange={(e) => setCashForm((f) => ({ ...f, amount: e.target.value }))}
+                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#35483d] mb-1">তারিখ</label>
+                <input
+                  type="date"
+                  value={cashForm.dateIso}
+                  onChange={(e) => setCashForm((f) => ({ ...f, dateIso: e.target.value }))}
+                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">নোট (ঐচ্ছিক)</label>
+              <input
+                type="text"
+                maxLength={240}
+                value={cashForm.note}
+                onChange={(e) => setCashForm((f) => ({ ...f, note: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 h-10 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>সংরক্ষণ করুন</span>
+            </button>
+          </form>
+
+          <section className="lg:col-span-7 bg-white border border-[#dde5df] rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#dde5df] flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[#14211a]">আয়-ব্যয়ের তালিকা</h3>
+              <p className="text-xs tabular-nums-bn text-[#4a5d52]">
+                মোট আয় <strong className="text-[#0e5a36]">{formatBnMoney(totalIncome)}</strong> · মোট খরচ <strong className="text-[#9e2a20]">{formatBnMoney(totalExpense)}</strong>
+              </p>
+            </div>
+            {state.cashEntries.length === 0 ? (
+              <p className="py-10 text-center text-sm text-[#5d7065]">এখনো কোনো আয় বা খরচ লেখা হয়নি।</p>
+            ) : (
+              <ul className="divide-y divide-[#ebf0ec]">
+                {state.cashEntries.map((item) => (
+                  <li key={item.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#14211a] truncate">{item.title}</p>
+                      <p className="text-xs text-[#5d7065] mt-0.5 tabular-nums-bn">
+                        {formatIsoToBnDate(item.dateIso)} · {item.type === 'income' ? 'আয়' : 'খরচ'} · {item.collector || '—'}
+                        {item.note ? ` · ${item.note}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className={`text-sm font-bold tabular-nums-bn ${item.type === 'income' ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
+                        {item.type === 'income' ? '+' : '-'}{formatBnMoney(item.amount)}
+                      </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          aria-label={`${item.title} মুছুন`}
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: 'এন্ট্রি মুছবেন?',
+                              description: `"${item.title}" (${formatBnMoney(item.amount)}) স্থায়ীভাবে মুছে যাবে।`,
+                              danger: true,
+                              confirmLabel: 'মুছুন',
+                              onConfirm: () => onDeleteCashEntry(item.id),
+                            })
+                          }
+                          className="p-1.5 rounded text-[#b42318] hover:bg-[#fef3f2]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* 2. Officers & Role Management */}
+      {section === 'officers' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <section className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 space-y-4 h-fit">
+            <div>
+              <h3 className="text-base font-bold text-[#14211a]">পরিচালক যোগ / অনুমোদন</h3>
+              <p className="text-xs text-[#4a5d52] mt-1 leading-relaxed">
+                সমিতি পরিচালনাকারী ৪ জন (সভাপতি, সাধারণ সম্পাদক, ক্যাশিয়ার, কোষাধ্যক্ষ) যার যার গুগল ইমেইল দিয়ে লগইন করে হিসাব চালাতে পারবেন। প্রধান অ্যাডমিন ইমেইল: <strong>{BOOTSTRAPPED_ADMIN_EMAIL}</strong>
+              </p>
+            </div>
+
+            {isAdmin ? (
+              <form onSubmit={handleAddOfficer} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#35483d] mb-1">গুগল ইমেইল *</label>
+                  <input
+                    type="email"
+                    required
+                    value={officerForm.email}
+                    onChange={(e) => setOfficerForm((f) => ({ ...f, email: e.target.value }))}
+                    placeholder="officer@gmail.com"
+                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#35483d] mb-1">পরিচালকের নাম *</label>
+                  <input
+                    type="text"
+                    required
+                    value={officerForm.name}
+                    onChange={(e) => setOfficerForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="পূর্ণ নাম লিখুন"
+                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#35483d] mb-1">পদবি</label>
+                  <select
+                    value={officerForm.role}
+                    onChange={(e) => setOfficerForm((f) => ({ ...f, role: e.target.value as OfficerRole }))}
+                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
+                  >
+                    {OFFICER_ROLES.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full h-10 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
+                >
+                  পরিচালক সংরক্ষণ করুন
+                </button>
+              </form>
+            ) : (
+              <p className="text-xs text-[#8a6706] bg-[#fcf5e0] p-3 rounded-lg">
+                শুধুমাত্র প্রধান অ্যাডমিন নতুন পরিচালক যুক্ত বা বাতিল করতে পারেন।
+              </p>
+            )}
+          </section>
+
+          <section className="lg:col-span-7 bg-white border border-[#dde5df] rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#dde5df]">
+              <h3 className="text-base font-bold text-[#14211a]">অনুমোদিত পরিচালক তালিকা</h3>
+            </div>
+            <ul className="divide-y divide-[#ebf0ec]">
+              {state.officers.map((off) => {
+                const isRoot = off.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+                return (
+                  <li key={off.email} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#14211a]">
+                        {off.name}
+                        <span className="font-normal text-[#0e5a36]"> · {off.role}</span>
+                      </p>
+                      <p className="text-xs text-[#54665c]">
+                        {off.email} · {off.active ? 'সক্রিয়' : 'স্থগিত'}
+                        {isRoot ? ' · প্রধান অ্যাডমিন' : ''}
+                      </p>
+                    </div>
+                    {isAdmin && !isRoot && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onSaveOfficer({ ...off, active: !off.active }, true)}
+                          className="px-2.5 py-1 rounded border border-[#c8d4cc] bg-white text-xs font-semibold hover:bg-[#eef3ef]"
+                        >
+                          {off.active ? 'স্থগিত' : 'সক্রিয়'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${off.name} অপসারণ`}
+                          onClick={() =>
+                            onRequestConfirm({
+                              title: 'পরিচালক সরাবেন?',
+                              description: `${off.name} (${off.email})-এর প্রবেশাধিকার বাতিল হবে।`,
+                              danger: true,
+                              confirmLabel: 'অপসারণ করুন',
+                              onConfirm: () => onDeleteOfficer(off.email),
+                            })
+                          }
+                          className="p-1.5 rounded text-[#b42318] hover:bg-[#fef3f2]"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+              {state.officers.length === 0 && (
+                <li className="px-5 py-8 text-center text-sm text-[#5d7065]">
+                  এখনো কোনো অতিরিক্ত পরিচালক যুক্ত হয়নি।
+                </li>
+              )}
+            </ul>
+          </section>
+        </div>
+      )}
+
+      {/* 3. Cooperative Rules */}
+      {section === 'rules' && (
+        <form onSubmit={handleSaveRules} className="bg-white border border-[#dde5df] rounded-xl p-5 sm:p-6 max-w-2xl space-y-4">
+          <h3 className="text-base font-bold text-[#14211a]">সমিতির মূল নিয়মাবলী</h3>
+          <p className="text-xs text-[#4a5d52]">
+            শেয়ারের দাম, জরিমানা, সার্ভিস চার্জ ও হিসাব শুরুর তারিখ এখানে পরিবর্তন করা যাবে।
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">সমিতির নাম</label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={rulesForm.name}
+                onChange={(e) => setRulesForm((f) => ({ ...f, name: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">ঠিকানা</label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={rulesForm.address}
+                onChange={(e) => setRulesForm((f) => ({ ...f, address: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">প্রতি শেয়ারের মূল্য (৳)</label>
+              <input
+                type="number"
+                min={10}
+                disabled={!isAdmin}
+                value={rulesForm.sharePrice}
+                onChange={(e) => setRulesForm((f) => ({ ...f, sharePrice: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">সর্বোচ্চ শেয়ার সীমা</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                disabled={!isAdmin}
+                value={rulesForm.maxShares}
+                onChange={(e) => setRulesForm((f) => ({ ...f, maxShares: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">সাপ্তাহিক জরিমানা (৳)</label>
+              <input
+                type="number"
+                min={0}
+                disabled={!isAdmin}
+                value={rulesForm.finePerWeek}
+                onChange={(e) => setRulesForm((f) => ({ ...f, finePerWeek: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">সার্ভিস চার্জ (প্রতি ৳১০০০-এ)</label>
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                disabled={!isAdmin}
+                value={rulesForm.chargePerThousand}
+                onChange={(e) => setRulesForm((f) => ({ ...f, chargePerThousand: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn disabled:bg-[#f4f7f5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">হিসাব শুরুর শুক্রবার</label>
+              <select
+                disabled={!isAdmin}
+                value={rulesForm.startIso}
+                onChange={(e) => setRulesForm((f) => ({ ...f, startIso: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm disabled:bg-[#f4f7f5]"
+              >
+                {ALL_FRIDAYS.map((f) => (
+                  <option key={f.iso} value={f.iso}>
+                    #{f.bnSerial} — {f.bnDate}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">প্রতিষ্ঠা সন</label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={rulesForm.established}
+                onChange={(e) => setRulesForm((f) => ({ ...f, established: e.target.value }))}
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm disabled:bg-[#f4f7f5]"
+              />
+            </div>
+          </div>
+
+          {isAdmin ? (
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
+            >
+              নিয়মাবলী সংরক্ষণ করুন
+            </button>
+          ) : (
+            <p className="text-xs text-[#8a6706]">শুধুমাত্র প্রধান অ্যাডমিন নিয়মাবলী পরিবর্তন করতে পারেন।</p>
+          )}
+        </form>
+      )}
+
+      {/* 4. Backup & Legacy Import */}
+      {section === 'backup' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl">
+          <div className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-3">
+            <h3 className="text-base font-bold text-[#14211a]">JSON ব্যাকআপ ডাউনলোড</h3>
+            <p className="text-sm text-[#4a5d52] leading-relaxed">
+              সকল সদস্য, সাপ্তাহিক আদায়, জরিমানা মাফ ও আয়-ব্যয়ের সম্পূর্ণ কপি নিরাপদে নিজের ফোন বা কম্পিউটারে সংরক্ষণ করুন।
+            </p>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
+            >
+              <Download className="w-4 h-4" />
+              <span>ব্যাকআপ ডাউনলোড করুন</span>
+            </button>
+          </div>
+
+          <div className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-3">
+            <h3 className="text-base font-bold text-[#14211a]">পুরনো ব্যাকআপ ইমপোর্ট</h3>
+            <p className="text-sm text-[#4a5d52] leading-relaxed">
+              আপনার আগের HTML অ্যাপের (v4/v5) JSON ব্যাকআপ ফাইল সরাসরি এখানে আপলোড করে সব সদস্য ও হিসাব নিয়ে আসতে পারবেন।
+            </p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileImport}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#c8d4cc] bg-[#f4f7f5] text-[#14211a] text-sm font-semibold hover:bg-[#e5ede7]"
+            >
+              <Upload className="w-4 h-4 text-[#0e5a36]" />
+              <span>JSON ফাইল নির্বাচন করুন</span>
+            </button>
+          </div>
+
+          <div className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-3 md:col-span-2">
+            <h3 className="text-base font-bold text-[#14211a]">মূল ১০২ জন সদস্যের তালিকা লোড (২০/১১/২০২৬)</h3>
+            <p className="text-sm text-[#4a5d52] leading-relaxed">
+              উৎপল সাহা (ক্রমিক ১, পৃষ্ঠা ২–৩) থেকে মো. হাফিজুল শেখ (ক্রমিক ১০২, পৃষ্ঠা ২০৪–২০৫) পর্যন্ত সকল ১০২ জন সদস্যের নাম, শেয়ার ও খতিয়ান বহির পৃষ্ঠা নম্বর এবং সমিতির শুরুর তারিখ ২০/১১/২০২৬ এক ক্লিকেই ডাটাবেজে সংরক্ষণ করুন।
+            </p>
+            <button
+              type="button"
+              onClick={onLoadOfficialMembers}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
+            >
+              <Upload className="w-4 h-4" />
+              <span>১০২ জন সদস্যের তালিকা লোড করুন</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Audit Logs */}
+      {section === 'logs' && (
+        <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#dde5df]">
+            <h3 className="text-base font-bold text-[#14211a]">সম্পূর্ণ কার্যবিবরণী (অডিট লগ)</h3>
+          </div>
+          {state.auditLogs.length === 0 ? (
+            <p className="py-10 text-center text-sm text-[#5d7065]">এখনো কোনো লগ নেই।</p>
+          ) : (
+            <ul className="divide-y divide-[#ebf0ec]">
+              {state.auditLogs.map((log) => (
+                <li key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <div>
+                    <p className="text-sm font-semibold text-[#14211a]">
+                      {log.action}
+                      <span className="font-normal text-[#4a5d52]"> — {log.detail}</span>
+                    </p>
+                    <p className="text-xs text-[#64756a] mt-0.5">
+                      দায়িত্বপ্রাপ্ত: {log.who} {log.whoEmail ? `(${log.whoEmail})` : ''}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,759 @@
+import {
+  CashEntryRecord,
+  DEFAULT_CONFIG,
+  DEFAULT_SAMITY_ADDRESS,
+  FridayInfo,
+  MemberLedgerRow,
+  MemberLedgerSummary,
+  MemberRecord,
+  MemberWeekStatus,
+  SamityConfig,
+  SamityState,
+  SCHEMA_LIMITS,
+  ShareHistoryEntry,
+  UnpaidWeekBreakdown,
+  WeeklyEntryRecord,
+} from './types';
+
+export const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+export const BN_MONTHS = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+];
+
+export function toBnDigits(input: string | number): string {
+  return String(input).replace(/\d/g, (d) => BN_DIGITS[Number(d)]);
+}
+
+export function fromBnDigits(input: string | number): string {
+  return String(input).replace(/[০-৯]/g, (d) => {
+    const idx = BN_DIGITS.indexOf(d);
+    return idx >= 0 ? String(idx) : d;
+  });
+}
+
+export function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+export function round2(val: number): number {
+  return Math.round((Number(val) || 0) * 100) / 100;
+}
+
+export function clampNonNeg(val: unknown): number {
+  const n = Number(fromBnDigits(String(val ?? '0')).replace(/,/g, ''));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(SCHEMA_LIMITS.MAX_AMOUNT, round2(n));
+}
+
+export function clampShares(val: unknown, maxAllowed = 25): number {
+  const raw = Math.round(Number(fromBnDigits(String(val ?? '1'))) || 1);
+  const ceiling = Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, maxAllowed));
+  return Math.max(1, Math.min(ceiling, raw));
+}
+
+export function isValidIso(s: unknown): s is string {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+}
+
+export function isValidEmail(email: string): boolean {
+  const trimmed = email.trim().toLowerCase();
+  return trimmed === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export function isValidBdPhone(phone: string): boolean {
+  const cleaned = fromBnDigits(phone).replace(/[\s-]/g, '');
+  return /^01[3-9]\d{8}$/.test(cleaned);
+}
+
+/** Matches Firestore security rule emailToKey() verbatim */
+export function emailToKey(email: string): string {
+  return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+}
+
+export function memberDocId(id: number): string {
+  return `m${String(Math.round(id)).padStart(3, '0')}`;
+}
+
+export function formatBnMoney(amount: number): string {
+  const val = round2(amount);
+  const neg = val < 0;
+  const abs = Math.abs(val);
+  const parts = (Number.isInteger(abs) ? String(abs) : abs.toFixed(2)).split('.');
+  let ip = parts[0];
+  if (ip.length > 3) {
+    const last3 = ip.slice(-3);
+    const rest = ip.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+    ip = `${rest},${last3}`;
+  }
+  const numStr = parts.length > 1 ? `${ip}.${parts[1]}` : ip;
+  return `${neg ? '-৳' : '৳'}${toBnDigits(numStr)}`;
+}
+
+export function formatIsoToBnDate(iso: string): string {
+  if (!isValidIso(iso)) return iso;
+  const [y, m, d] = iso.split('-');
+  return toBnDigits(`${d}/${m}/${y}`);
+}
+
+export function todayIso(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+export function calcServiceCharge(loanBalance: number, chargePerThousand = 5): number {
+  const bal = Math.max(0, Number(loanBalance) || 0);
+  const rate = Math.max(0, Number(chargePerThousand) || 0);
+  return round2((bal / 1000) * rate);
+}
+
+/** Build Friday calendar from Nov 2026 to Dec 2029 */
+export function buildFridayCalendar(
+  startYear = 2026,
+  startMonthIdx = 10,
+  endYear = 2029,
+  endMonthIdx = 11
+): { fridays: FridayInfo[]; byIso: Record<string, FridayInfo>; months: { key: string; label: string }[] } {
+  const fridays: FridayInfo[] = [];
+  const byIso: Record<string, FridayInfo> = {};
+  const months: { key: string; label: string }[] = [];
+  const seenMonths: Record<string, boolean> = {};
+
+  const cur = new Date(startYear, startMonthIdx, 1);
+  const end = new Date(endYear, endMonthIdx + 1, 0);
+  let serial = 1;
+
+  while (cur <= end) {
+    if (cur.getDay() === 5) {
+      const y = cur.getFullYear();
+      const m = cur.getMonth();
+      const d = cur.getDate();
+      const iso = `${y}-${pad2(m + 1)}-${pad2(d)}`;
+      const monthKey = `${y}-${pad2(m + 1)}`;
+      const monthLabel = `${BN_MONTHS[m]} ${toBnDigits(y)}`;
+      const info: FridayInfo = {
+        idx: serial - 1,
+        serial,
+        bnSerial: toBnDigits(pad2(serial)),
+        iso,
+        bnDate: toBnDigits(`${pad2(d)}/${pad2(m + 1)}/${y}`),
+        monthKey,
+        monthLabel,
+      };
+      fridays.push(info);
+      byIso[iso] = info;
+      if (!seenMonths[monthKey]) {
+        seenMonths[monthKey] = true;
+        months.push({ key: monthKey, label: monthLabel });
+      }
+      serial++;
+    }
+    cur.setDate(cur.getDate() + 1);
+  }
+  return { fridays, byIso, months };
+}
+
+export const CALENDAR = buildFridayCalendar();
+export const ALL_FRIDAYS = CALENDAR.fridays;
+export const FRI_BY_ISO = CALENDAR.byIso;
+export const MONTH_LIST = CALENDAR.months;
+
+export function latestFridayIso(referenceIso?: string): string {
+  const ref = referenceIso && isValidIso(referenceIso) ? referenceIso : todayIso();
+  let best = ALL_FRIDAYS[0].iso;
+  for (const f of ALL_FRIDAYS) {
+    if (f.iso <= ref) best = f.iso;
+    else break;
+  }
+  return best;
+}
+
+/**
+ * Effective-dated share lookup:
+ * Changing shares from a future Friday ONLY affects that Friday and later weeks,
+ * never corrupting historical dues!
+ */
+export function sortShareHistory(history: ShareHistoryEntry[]): ShareHistoryEntry[] {
+  return [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+}
+
+export function getSharesForWeek(member: MemberRecord, iso: string): number {
+  const history = member.shareHistory && member.shareHistory.length > 0
+    ? sortShareHistory(member.shareHistory)
+    : [{ effectiveFrom: member.joinedIso || '2026-11-06', shares: member.currentShares || 1, note: 'প্রাথমিক শেয়ার' }];
+
+  let effective = history[0].shares;
+  for (const item of history) {
+    if (item.effectiveFrom <= iso) {
+      effective = item.shares;
+    } else {
+      break;
+    }
+  }
+  return Math.max(1, effective);
+}
+
+/** Add or replace an effective-dated share change on a member */
+export function upsertShareHistory(
+  member: MemberRecord,
+  effectiveFrom: string,
+  newShares: number,
+  note: string,
+  maxShares = 25
+): ShareHistoryEntry[] {
+  const safeShares = clampShares(newShares, maxShares);
+  const safeNote = String(note || 'শেয়ার পরিবর্তন').trim().slice(0, SCHEMA_LIMITS.NAME_MAX);
+  const existing = member.shareHistory ? [...member.shareHistory] : [];
+  const filtered = existing.filter((h) => h.effectiveFrom !== effectiveFrom);
+  filtered.push({ effectiveFrom, shares: safeShares, note: safeNote });
+  const sorted = sortShareHistory(filtered);
+  return sorted.slice(-SCHEMA_LIMITS.SHARE_HISTORY_MAX);
+}
+
+export function getLatestShares(history: ShareHistoryEntry[], fallback = 1): number {
+  if (!history || history.length === 0) return fallback;
+  const sorted = sortShareHistory(history);
+  return sorted[sorted.length - 1].shares;
+}
+
+export function blankWeeklyEntry(iso: string): WeeklyEntryRecord {
+  return {
+    iso,
+    savings: 0,
+    withdraw: 0,
+    loanOut: 0,
+    loanIn: 0,
+    charge: 0,
+    fine: 0,
+    fineWaived: false,
+    waivedAmount: 0,
+    waiveNote: '',
+    paid: false,
+    covers: [],
+    collector: '',
+    note: '',
+  };
+}
+
+export function isWeeklyEntryEmpty(r: WeeklyEntryRecord): boolean {
+  return (
+    !r.paid &&
+    !r.fineWaived &&
+    !(r.waivedAmount > 0) &&
+    !r.waiveNote &&
+    !r.note &&
+    !(r.savings || r.withdraw || r.loanOut || r.loanIn || r.charge || r.fine)
+  );
+}
+
+/** Map of Friday ISO -> 'self' | coveringFridayIso */
+export function buildMemberPaidMap(entries: Record<string, WeeklyEntryRecord>): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const iso of Object.keys(entries)) {
+    const r = entries[iso];
+    if (r && r.paid) map[iso] = 'self';
+  }
+  for (const iso of Object.keys(entries)) {
+    const r = entries[iso];
+    if (r && r.paid && Array.isArray(r.covers)) {
+      for (const coveredIso of r.covers) {
+        if (!map[coveredIso]) map[coveredIso] = iso;
+      }
+    }
+  }
+  return map;
+}
+
+export function loanBalanceBeforeWeek(entries: Record<string, WeeklyEntryRecord>, iso: string): number {
+  let bal = 0;
+  for (const k of Object.keys(entries)) {
+    if (k < iso) {
+      const r = entries[k];
+      if (r) bal += (r.loanOut || 0) - (r.loanIn || 0);
+    }
+  }
+  return round2(Math.max(0, bal));
+}
+
+/**
+ * Compute detailed week status for a single member on a single Friday.
+ * CRITICAL FIX: Separates THIS week's due from previous unpaid weeks so ticking one member
+ * on one Friday NEVER silently marks previous weeks paid or bundles everyone together.
+ */
+export function computeMemberWeekStatus(
+  member: MemberRecord,
+  entries: Record<string, WeeklyEntryRecord> | undefined,
+  iso: string,
+  config: SamityConfig,
+  cutoffIso?: string
+): MemberWeekStatus {
+  const memberEntries = entries || {};
+  const entry = memberEntries[iso] || null;
+  const paidMap = buildMemberPaidMap(memberEntries);
+  const sharesOnWeek = getSharesForWeek(member, iso);
+  const weeklyDue = round2(sharesOnWeek * config.sharePrice);
+  const loanBalBefore = loanBalanceBeforeWeek(memberEntries, iso);
+  const suggestedCharge = calcServiceCharge(loanBalBefore, config.chargePerThousand);
+
+  const isPaidSelf = !!(entry && entry.paid);
+  const coveredByIso = !isPaidSelf && paidMap[iso] && paidMap[iso] !== 'self' ? paidMap[iso] : null;
+  const isPaid = isPaidSelf || !!coveredByIso;
+
+  const startIso = member.joinedIso && member.joinedIso > config.startIso ? member.joinedIso : config.startIso;
+  const maxRefIso = cutoffIso && isValidIso(cutoffIso) ? cutoffIso : iso;
+  const unpaidPreviousWeeks: UnpaidWeekBreakdown[] = [];
+
+  for (const f of ALL_FRIDAYS) {
+    if (f.iso < startIso) continue;
+    if (f.iso >= iso) break;
+    if (f.iso > maxRefIso) break;
+    if (paidMap[f.iso]) continue;
+
+    const prevEntry = memberEntries[f.iso] || null;
+    const prevShares = getSharesForWeek(member, f.iso);
+    const prevSavingsDue = round2(prevShares * config.sharePrice);
+    const prevBaseFine = round2(config.finePerWeek);
+    const prevWaived = prevEntry ? !!prevEntry.fineWaived : false;
+    const prevWaivedAmt = prevWaived
+      ? prevBaseFine
+      : round2(Math.min(prevBaseFine, prevEntry?.waivedAmount || 0));
+    const prevNetFine = round2(Math.max(0, prevBaseFine - prevWaivedAmt));
+
+    unpaidPreviousWeeks.push({
+      iso: f.iso,
+      bnSerial: f.bnSerial,
+      bnDate: f.bnDate,
+      sharesOnWeek: prevShares,
+      savingsDue: prevSavingsDue,
+      baseFine: prevBaseFine,
+      waivedAmount: prevWaivedAmt,
+      netFine: prevNetFine,
+      fineWaived: prevWaived,
+      waiveNote: prevEntry?.waiveNote || '',
+    });
+  }
+
+  // Own week's fine applies ONLY if this week itself is overdue (before cutoff/today) or already recorded
+  const isOverdueSelf = iso < (cutoffIso || todayIso()) && !isPaid && iso >= startIso;
+  const baseFine = entry && entry.fine > 0
+    ? round2(entry.fine + (entry.waivedAmount || 0))
+    : isOverdueSelf
+      ? round2(config.finePerWeek)
+      : 0;
+
+  const fineWaived = !!(entry && entry.fineWaived);
+  const waivedAmount = fineWaived
+    ? baseFine
+    : round2(Math.min(baseFine, entry?.waivedAmount || 0));
+  const netFine = entry && isPaidSelf
+    ? round2(entry.fine)
+    : round2(Math.max(0, baseFine - waivedAmount));
+
+  const totalPreviousSavingsDue = round2(
+    unpaidPreviousWeeks.reduce((sum, w) => sum + w.savingsDue, 0)
+  );
+  const totalPreviousFineDue = round2(
+    unpaidPreviousWeeks.reduce((sum, w) => sum + w.netFine, 0)
+  );
+
+  // Default cash due for ONLY THIS Friday (does NOT silently add previous weeks!)
+  const totalThisWeekCashDue = round2(weeklyDue + suggestedCharge + netFine);
+
+  return {
+    iso,
+    entry,
+    sharesOnWeek,
+    weeklyDue,
+    loanBalanceBefore: loanBalBefore,
+    suggestedCharge,
+    isPaidSelf,
+    coveredByIso,
+    isPaid,
+    baseFine,
+    waivedAmount,
+    netFine,
+    fineWaived,
+    waiveNote: entry?.waiveNote || '',
+    unpaidPreviousWeeks,
+    totalPreviousSavingsDue,
+    totalPreviousFineDue,
+    totalThisWeekCashDue,
+  };
+}
+
+/**
+ * Pure transition: Tick ONE member for ONLY THIS Friday (explicit single-week collection).
+ * Optionally pass `selectedArrearIsos` if the officer explicitly chose to collect specific missed weeks.
+ */
+export function buildSingleTickEntry(
+  member: MemberRecord,
+  entries: Record<string, WeeklyEntryRecord> | undefined,
+  iso: string,
+  config: SamityConfig,
+  collectorName: string,
+  selectedArrearIsos: string[] = []
+): WeeklyEntryRecord {
+  const status = computeMemberWeekStatus(member, entries, iso, config, iso);
+  const prevEntry = status.entry;
+  const validArrears = status.unpaidPreviousWeeks.filter((w) =>
+    selectedArrearIsos.includes(w.iso)
+  );
+
+  const arrearsSavings = round2(validArrears.reduce((s, w) => s + w.savingsDue, 0));
+  const arrearsFine = round2(validArrears.reduce((s, w) => s + w.netFine, 0));
+
+  return {
+    ...(prevEntry || blankWeeklyEntry(iso)),
+    iso,
+    paid: true,
+    covers: validArrears.map((w) => w.iso).slice(0, SCHEMA_LIMITS.COVERS_MAX),
+    savings: round2(status.weeklyDue + arrearsSavings),
+    charge: prevEntry?.charge && prevEntry.charge > 0 ? prevEntry.charge : status.suggestedCharge,
+    fine: prevEntry?.fineWaived ? 0 : round2(status.netFine + arrearsFine),
+    collector: collectorName,
+  };
+}
+
+/**
+ * Pure transition: Untick ONE member for ONLY THIS Friday (preserves loan/withdraw if present).
+ */
+export function buildSingleUntickEntry(
+  existing: WeeklyEntryRecord | null | undefined,
+  iso: string,
+  collectorName: string
+): WeeklyEntryRecord {
+  return {
+    ...(existing || blankWeeklyEntry(iso)),
+    iso,
+    paid: false,
+    covers: [],
+    savings: 0,
+    charge: 0,
+    fine: 0,
+    collector: collectorName,
+  };
+}
+
+/**
+ * Pure transition: Individual per-week fine waiver (supports FULL waive, PARTIAL waive, or RESTORE).
+ */
+export function buildIndividualFineWaiveEntry(
+  existing: WeeklyEntryRecord | null | undefined,
+  iso: string,
+  baseFineForWeek: number,
+  waiveAmount: number,
+  waiveNote: string,
+  collectorName: string
+): WeeklyEntryRecord {
+  const base = round2(Math.max(0, baseFineForWeek));
+  const clampedWaive = round2(Math.max(0, Math.min(base, waiveAmount)));
+  const isFullWaive = base > 0 && clampedWaive >= base;
+  const current = existing || blankWeeklyEntry(iso);
+
+  return {
+    ...current,
+    iso,
+    fineWaived: isFullWaive,
+    waivedAmount: clampedWaive,
+    waiveNote: String(waiveNote || '').trim().slice(0, SCHEMA_LIMITS.WAIVE_NOTE_MAX),
+    fine: current.paid ? round2(Math.max(0, base - clampedWaive)) : current.fine,
+    collector: collectorName,
+  };
+}
+
+export function computeMemberLedger(
+  member: MemberRecord,
+  entries: Record<string, WeeklyEntryRecord> | undefined,
+  config: SamityConfig
+): MemberLedgerSummary {
+  const memberEntries = entries || {};
+  const paidMap = buildMemberPaidMap(memberEntries);
+  const rows: MemberLedgerRow[] = [];
+  let cumSavings = 0;
+  let totalWithdraw = 0;
+  let totalSavingsIn = 0;
+  let totalLoanOut = 0;
+  let totalLoanIn = 0;
+  let loanBalance = 0;
+  let totalCharge = 0;
+  let totalFine = 0;
+  let totalWaived = 0;
+  let paidWeeksCount = 0;
+
+  for (const f of ALL_FRIDAYS) {
+    const r = memberEntries[f.iso] || null;
+    const sharesOnWeek = getSharesForWeek(member, f.iso);
+    const weeklyDue = round2(sharesOnWeek * config.sharePrice);
+    const suggestedCharge = calcServiceCharge(loanBalance, config.chargePerThousand);
+
+    const savings = r ? round2(r.savings) : 0;
+    const withdraw = r ? round2(r.withdraw) : 0;
+    const loanOut = r ? round2(r.loanOut) : 0;
+    const loanIn = r ? round2(r.loanIn) : 0;
+    const charge = r ? round2(r.charge) : 0;
+    const fine = r ? round2(r.fine) : 0;
+    const waivedAmount = r ? round2(r.waivedAmount || 0) : 0;
+    const paid = !!(r && r.paid);
+    const coveredByIso = !paid && paidMap[f.iso] && paidMap[f.iso] !== 'self' ? paidMap[f.iso] : null;
+
+    if (paid || coveredByIso) paidWeeksCount++;
+    cumSavings = round2(cumSavings + savings - withdraw);
+    totalSavingsIn = round2(totalSavingsIn + savings);
+    totalWithdraw = round2(totalWithdraw + withdraw);
+    totalLoanOut = round2(totalLoanOut + loanOut);
+    totalLoanIn = round2(totalLoanIn + loanIn);
+    loanBalance = round2(Math.max(0, loanBalance + loanOut - loanIn));
+    totalCharge = round2(totalCharge + charge);
+    totalFine = round2(totalFine + fine);
+    totalWaived = round2(totalWaived + waivedAmount);
+
+    rows.push({
+      iso: f.iso,
+      serial: f.serial,
+      bnSerial: f.bnSerial,
+      bnDate: f.bnDate,
+      monthKey: f.monthKey,
+      sharesOnWeek,
+      weeklyDue,
+      savings,
+      withdraw,
+      loanOut,
+      loanIn,
+      charge,
+      fine,
+      waivedAmount,
+      fineWaived: !!(r && r.fineWaived),
+      waiveNote: r?.waiveNote || '',
+      paid,
+      coveredByIso,
+      cumSavings,
+      loanBalance,
+      cumCharge: totalCharge,
+      cumFine: totalFine,
+      suggestedCharge,
+      collector: r?.collector || '',
+      note: r?.note || '',
+      hasEntry: !!r,
+    });
+  }
+
+  return {
+    rows,
+    totalSavings: cumSavings,
+    totalWithdraw,
+    totalSavingsIn,
+    totalLoanOut,
+    totalLoanIn,
+    loanBalance,
+    totalCharge,
+    totalFine,
+    totalWaived,
+    paidWeeksCount,
+  };
+}
+
+export interface CooperativeCashSummary {
+  shareCapital: number;
+  totalShares: number;
+  savingsIn: number;
+  withdrawOut: number;
+  netSavings: number;
+  loanOut: number;
+  loanIn: number;
+  loanBalance: number;
+  chargeIn: number;
+  fineIn: number;
+  otherIncomeIn: number;
+  expenseOut: number;
+  cashInHand: number;
+}
+
+export function computeCooperativeSummary(state: SamityState): CooperativeCashSummary {
+  let totalShares = 0;
+  let savingsIn = 0;
+  let withdrawOut = 0;
+  let loanOut = 0;
+  let loanIn = 0;
+  let chargeIn = 0;
+  let fineIn = 0;
+
+  for (const m of state.members) {
+    if (!m.inactive) {
+      totalShares += getLatestShares(m.shareHistory, m.currentShares);
+    }
+    const entries = state.entriesByMember[memberDocId(m.id)] || {};
+    for (const iso of Object.keys(entries)) {
+      const r = entries[iso];
+      if (!r) continue;
+      savingsIn += r.savings || 0;
+      withdrawOut += r.withdraw || 0;
+      loanOut += r.loanOut || 0;
+      loanIn += r.loanIn || 0;
+      chargeIn += r.charge || 0;
+      fineIn += r.fine || 0;
+    }
+  }
+
+  let otherIncomeIn = 0;
+  let expenseOut = 0;
+  for (const c of state.cashEntries) {
+    if (c.type === 'income') otherIncomeIn += c.amount || 0;
+    else expenseOut += c.amount || 0;
+  }
+
+  const shareCapital = round2(totalShares * state.config.sharePrice);
+  const netSavings = round2(savingsIn - withdrawOut);
+  const loanBalance = round2(Math.max(0, loanOut - loanIn));
+  const cashInHand = round2(
+    shareCapital + savingsIn + loanIn + chargeIn + fineIn + otherIncomeIn - loanOut - withdrawOut - expenseOut
+  );
+
+  return {
+    shareCapital,
+    totalShares,
+    savingsIn: round2(savingsIn),
+    withdrawOut: round2(withdrawOut),
+    netSavings,
+    loanOut: round2(loanOut),
+    loanIn: round2(loanIn),
+    loanBalance,
+    chargeIn: round2(chargeIn),
+    fineIn: round2(fineIn),
+    otherIncomeIn: round2(otherIncomeIn),
+    expenseOut: round2(expenseOut),
+    cashInHand,
+  };
+}
+
+export function memberMatchesQuery(member: MemberRecord, rawQuery: string): boolean {
+  const q = fromBnDigits(String(rawQuery || '')).toLowerCase().trim();
+  if (!q) return true;
+  return (
+    fromBnDigits(member.name).toLowerCase().includes(q) ||
+    member.code.includes(q) ||
+    String(member.id) === q ||
+    fromBnDigits(member.phone).includes(q) ||
+    fromBnDigits(member.guardian).toLowerCase().includes(q) ||
+    member.linkedEmail.toLowerCase().includes(q)
+  );
+}
+
+/** CSV cell escaping with formula-injection protection */
+export function csvCell(v: unknown): string {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+/** Parse legacy Chorki v4/v5 JSON backup format cleanly into the new schema */
+export function parseLegacyBackupJson(rawText: string): {
+  members: MemberRecord[];
+  entriesByMember: Record<string, Record<string, WeeklyEntryRecord>>;
+  cashEntries: CashEntryRecord[];
+  startIso: string;
+} {
+  const parsed = JSON.parse(rawText);
+  const data = parsed && parsed.data ? parsed.data : parsed;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.members) || data.members.length === 0) {
+    throw new Error('ব্যাকআপ ফাইলে বৈধ সদস্য তালিকা পাওয়া যায়নি।');
+  }
+
+  const startIso = isValidIso(data.startIso) ? data.startIso : DEFAULT_CONFIG.startIso;
+
+  const members: MemberRecord[] = [];
+  for (const m of data.members) {
+    if (!m || typeof m !== 'object') continue;
+    const id = Math.round(Number(m.id));
+    if (!(id > 0)) continue;
+    const shares = clampShares(m.currentShares ?? m.shares ?? 1, SCHEMA_LIMITS.MAX_SHARES_HARD);
+    const history: ShareHistoryEntry[] = Array.isArray(m.shareHistory) && m.shareHistory.length > 0
+      ? m.shareHistory
+          .filter((h: any) => h && isValidIso(h.effectiveFrom))
+          .map((h: any) => ({
+            effectiveFrom: h.effectiveFrom,
+            shares: clampShares(h.shares, SCHEMA_LIMITS.MAX_SHARES_HARD),
+            note: String(h.note || 'শেয়ার').slice(0, SCHEMA_LIMITS.NAME_MAX),
+          }))
+      : [{ effectiveFrom: startIso, shares, note: 'প্রাথমিক শেয়ার' }];
+
+    members.push({
+      id,
+      code: String(id).padStart(2, '0'),
+      name: String(m.name || `সদস্য ${toBnDigits(String(id).padStart(2, '0'))}`).slice(0, SCHEMA_LIMITS.NAME_MAX),
+      guardian: String(m.guardian || '').slice(0, SCHEMA_LIMITS.NAME_MAX),
+      phone: String(m.phone === '—' ? '' : m.phone || '').slice(0, SCHEMA_LIMITS.PHONE_MAX),
+      address: String(m.address || DEFAULT_SAMITY_ADDRESS).slice(0, SCHEMA_LIMITS.ADDRESS_MAX),
+      linkedEmail: String(m.linkedEmail || '').trim().toLowerCase().slice(0, SCHEMA_LIMITS.EMAIL_MAX),
+      joinedIso: isValidIso(m.joinedIso) ? m.joinedIso : startIso,
+      currentShares: getLatestShares(history, shares),
+      shareHistory: sortShareHistory(history).slice(-SCHEMA_LIMITS.SHARE_HISTORY_MAX),
+      inactive: !!m.inactive,
+    });
+  }
+
+  const entriesByMember: Record<string, Record<string, WeeklyEntryRecord>> = {};
+  const rawEntries = data.entriesByMember || data.entries || {};
+  for (const key of Object.keys(rawEntries)) {
+    const midNum = Number(String(key).replace(/^m/, ''));
+    if (!(midNum > 0)) continue;
+    const docKey = memberDocId(midNum);
+    const byDate = rawEntries[key];
+    if (!byDate || typeof byDate !== 'object') continue;
+    const out: Record<string, WeeklyEntryRecord> = {};
+    for (const iso of Object.keys(byDate)) {
+      if (!isValidIso(iso)) continue;
+      const r = byDate[iso];
+      if (!r || r.deleted) continue;
+      out[iso] = {
+        iso,
+        savings: clampNonNeg(r.savings),
+        withdraw: clampNonNeg(r.withdraw),
+        loanOut: clampNonNeg(r.loanOut),
+        loanIn: clampNonNeg(r.loanIn),
+        charge: clampNonNeg(r.charge),
+        fine: clampNonNeg(r.fine),
+        fineWaived: !!r.fineWaived,
+        waivedAmount: clampNonNeg(r.waivedAmount),
+        waiveNote: String(r.waiveNote || '').slice(0, SCHEMA_LIMITS.WAIVE_NOTE_MAX),
+        paid: !!r.paid,
+        covers: Array.isArray(r.covers) ? r.covers.filter(isValidIso).slice(0, SCHEMA_LIMITS.COVERS_MAX) : [],
+        collector: String(r.collector || '').slice(0, 80),
+        note: String(r.note || '').slice(0, SCHEMA_LIMITS.NOTE_MAX),
+      };
+    }
+    if (Object.keys(out).length > 0) entriesByMember[docKey] = out;
+  }
+
+  const rawCash = Array.isArray(data.cashEntries)
+    ? data.cashEntries
+    : Array.isArray(data.expenses)
+      ? data.expenses
+      : [];
+  const cashEntries: CashEntryRecord[] = [];
+  for (const ex of rawCash) {
+    if (!ex || ex.deleted) continue;
+    const amount = clampNonNeg(ex.amount);
+    if (!(amount > 0)) continue;
+    const idStr = String(ex.id || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    cashEntries.push({
+      id: idStr,
+      type: ex.type === 'income' ? 'income' : 'expense',
+      title: String(ex.title || 'অন্যান্য').slice(0, 200),
+      amount,
+      dateIso: isValidIso(ex.dateIso) ? ex.dateIso : startIso,
+      collector: String(ex.collector || '').slice(0, 80),
+      note: String(ex.note || '').slice(0, SCHEMA_LIMITS.NOTE_MAX),
+    });
+  }
+
+  return { members, entriesByMember, cashEntries, startIso };
+}
