@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -17,12 +17,6 @@ import {
   SamityState,
   WeeklyEntryRecord,
 } from './domain/types';
-import { createDemoState } from './domain/demoData';
-import {
-  buildOfficialMembers,
-  OFFICIAL_START_ISO,
-  OFFICIAL_TOTAL_SHARES,
-} from './domain/chorkiMembers';
 import {
   isWeeklyEntryEmpty,
   latestFridayIso,
@@ -31,7 +25,7 @@ import {
   parseLegacyBackupJson,
   toBnDigits,
 } from './domain/samityMath';
-import { auth, clearDriveAccessToken, googleProvider, testFirestoreConnection } from './firebase/config';
+import { auth, clearDriveAccessToken, googleProvider } from './firebase/config';
 import {
   addAuditLogDoc,
   batchSaveWeeklyEntries,
@@ -43,7 +37,9 @@ import {
   importBackupToFirestore,
   importOfficialMembersToFirestore,
   loadMemberPortalData,
+  loadMemberPortalDataFromCache,
   loadStaffSamityState,
+  loadStaffSamityStateFromCache,
   ResolvedUserAccess,
   resolveUserAccess,
   saveConfigDoc,
@@ -55,19 +51,40 @@ import {
 } from './firebase/repository';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignInView } from './components/SignInView';
-import { AppShell, NavTab } from './components/AppShell';
-import { DashboardView } from './components/DashboardView';
-import { CollectionView } from './components/CollectionView';
-import { MembersView } from './components/MembersView';
-import { KhotiyanView } from './components/KhotiyanView';
-import { SettingsView } from './components/SettingsView';
-import { MemberPortalView } from './components/MemberPortalView';
+import type { NavTab } from './components/AppShell';
 import { ToastBanner, ToastItem, ToastType } from './components/Toast';
 import { ConfirmDialog, ConfirmOptions } from './components/ConfirmDialog';
 
+// Lazy-load authenticated views so the login home page stays ultra-light and fast
+const AppShell = lazy(() => import('./components/AppShell').then((m) => ({ default: m.AppShell })));
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const CollectionView = lazy(() => import('./components/CollectionView').then((m) => ({ default: m.CollectionView })));
+const MembersView = lazy(() => import('./components/MembersView').then((m) => ({ default: m.MembersView })));
+const KhotiyanView = lazy(() => import('./components/KhotiyanView').then((m) => ({ default: m.KhotiyanView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const MemberPortalView = lazy(() => import('./components/MemberPortalView').then((m) => ({ default: m.MemberPortalView })));
+
+const OFFICIAL_START_ISO = '2026-11-20';
 const DEMO_STORAGE_KEY = 'chorki_demo_state_v2';
 
-function loadSavedDemoState(): SamityState {
+const EMPTY_SAMITY_STATE: SamityState = {
+  config: { ...DEFAULT_CONFIG },
+  officers: [],
+  members: [],
+  entriesByMember: {},
+  cashEntries: [],
+  auditLogs: [],
+};
+
+function ViewFallback() {
+  return (
+    <div className="py-16 text-center text-sm font-medium text-[#54665c]">
+      লোড হচ্ছে...
+    </div>
+  );
+}
+
+function loadSavedDemoStateSync(): SamityState | null {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
@@ -77,9 +94,9 @@ function loadSavedDemoState(): SamityState {
       }
     }
   } catch {
-    // Fallback to clean demo state
+    // Fallback to dynamic demo seed
   }
-  return createDemoState();
+  return null;
 }
 
 function parseFriendlyError(err: unknown): string {
@@ -141,16 +158,12 @@ function ChorkiApp() {
   });
   const [demoMemberPreview, setDemoMemberPreview] = useState(false);
 
-  const [samityState, setSamityState] = useState<SamityState>(() =>
-    isDemoMode ? loadSavedDemoState() : {
-      config: { ...DEFAULT_CONFIG },
-      officers: [],
-      members: [],
-      entriesByMember: {},
-      cashEntries: [],
-      auditLogs: [],
+  const [samityState, setSamityState] = useState<SamityState>(() => {
+    if (isDemoMode) {
+      return loadSavedDemoStateSync() || EMPTY_SAMITY_STATE;
     }
-  );
+    return EMPTY_SAMITY_STATE;
+  });
   const [portalData, setPortalData] = useState<{
     config: SamityConfig;
     member: MemberRecord;
@@ -167,22 +180,43 @@ function ChorkiApp() {
     setToast({ id: Date.now() + Math.random(), message, type });
   }, []);
 
-  // Persist offline demo edits locally so refresh keeps state
+  const [demoSeedReady, setDemoSeedReady] = useState(() => {
+    if (!isDemoMode) return true;
+    const saved = loadSavedDemoStateSync();
+    return !!(saved && (saved.members.length > 0 || saved.cashEntries.length > 0));
+  });
+
+  // Load demo seed dynamically only when ?autostart=1 preview is active
   useEffect(() => {
     if (!isDemoMode) return;
+    const existing = loadSavedDemoStateSync();
+    if (existing && (existing.members.length > 0 || existing.cashEntries.length > 0)) {
+      setDemoSeedReady(true);
+      return;
+    }
+    let active = true;
+    import('./domain/demoData').then((m) => {
+      if (active) {
+        setSamityState(m.createDemoState());
+        setDemoSeedReady(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode]);
+
+  // Persist offline demo edits locally so refresh keeps state (only after seed ready)
+  useEffect(() => {
+    if (!isDemoMode || !demoSeedReady) return;
     try {
       localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(samityState));
     } catch {
       // Ignore storage quota errors
     }
-  }, [isDemoMode, samityState]);
+  }, [isDemoMode, demoSeedReady, samityState]);
 
-  // Initial Firebase connectivity check
-  useEffect(() => {
-    testFirestoreConnection();
-  }, []);
-
-  // Auth listener
+  // Auth listener with instant cache-first hydration before silent server refresh
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
@@ -200,11 +234,29 @@ function ChorkiApp() {
         setAccess(resolved);
         if (resolved.role === 'admin' || resolved.role === 'officer') {
           setIsDemoMode(false);
+          // Paint cached state instantly if available, then refresh from cloud
+          const cached = await loadStaffSamityStateFromCache();
+          if (cached) {
+            setSamityState(cached);
+            setSelectedFridayIso(
+              latestFridayIso(cached.config.startIso > latestFridayIso() ? cached.config.startIso : undefined)
+            );
+            setAuthReady(true);
+            setAuthBusy(false);
+          }
           const loaded = await loadStaffSamityState();
           setSamityState(loaded);
-          setSelectedFridayIso(latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined));
+          setSelectedFridayIso(
+            latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined)
+          );
         } else if (resolved.role === 'member' && resolved.memberId) {
           setIsDemoMode(false);
+          const cachedPortal = await loadMemberPortalDataFromCache(resolved.memberId);
+          if (cachedPortal) {
+            setPortalData(cachedPortal);
+            setAuthReady(true);
+            setAuthBusy(false);
+          }
           const pData = await loadMemberPortalData(resolved.memberId);
           setPortalData(pData);
         }
@@ -352,6 +404,17 @@ function ChorkiApp() {
     [collectorName, collectorEmail]
   );
 
+  // Non-blocking audit log writer so actions never stall on a 2nd sequential Firestore write
+  const logAuditInBackground = useCallback(
+    (action: string, detail: string) => {
+      appendLocalAudit(action, detail);
+      if (!isDemoMode) {
+        void addAuditLogDoc(collectorName, collectorEmail, action, detail);
+      }
+    },
+    [appendLocalAudit, collectorEmail, collectorName, isDemoMode]
+  );
+
   // ==================== MUTATIONS ====================
 
   const handleSaveEntry = async (
@@ -362,21 +425,9 @@ function ChorkiApp() {
   ) => {
     const mid = memberDocId(member.id);
     const shouldDelete = isWeeklyEntryEmpty(entry);
+    const previousEntry = samityState.entriesByMember[mid]?.[entry.iso];
 
-    if (!isDemoMode) {
-      try {
-        if (shouldDelete) {
-          await deleteWeeklyEntryDoc(member.id, entry.iso);
-        } else {
-          await saveWeeklyEntryDoc(member.id, entry);
-        }
-        await addAuditLogDoc(collectorName, collectorEmail, auditAction, auditDetail);
-      } catch (err) {
-        notify(parseFriendlyError(err), 'err');
-        return;
-      }
-    }
-
+    // Optimistic UI update: tick feels instant (0ms)
     setSamityState((prev) => {
       const memberEntries = { ...(prev.entriesByMember[mid] || {}) };
       if (shouldDelete) delete memberEntries[entry.iso];
@@ -389,7 +440,34 @@ function ChorkiApp() {
         },
       };
     });
-    appendLocalAudit(auditAction, auditDetail);
+
+    if (!isDemoMode) {
+      try {
+        if (shouldDelete) {
+          await deleteWeeklyEntryDoc(member.id, entry.iso);
+        } else {
+          await saveWeeklyEntryDoc(member.id, entry);
+        }
+      } catch (err) {
+        // Roll back optimistic state on write failure
+        setSamityState((prev) => {
+          const memberEntries = { ...(prev.entriesByMember[mid] || {}) };
+          if (previousEntry) memberEntries[entry.iso] = previousEntry;
+          else delete memberEntries[entry.iso];
+          return {
+            ...prev,
+            entriesByMember: {
+              ...prev.entriesByMember,
+              [mid]: memberEntries,
+            },
+          };
+        });
+        notify(parseFriendlyError(err), 'err');
+        return;
+      }
+    }
+
+    logAuditInBackground(auditAction, auditDetail);
   };
 
   const handleDeleteEntry = async (member: MemberRecord, iso: string) => {
@@ -397,7 +475,6 @@ function ChorkiApp() {
     if (!isDemoMode) {
       try {
         await deleteWeeklyEntryDoc(member.id, iso);
-        await addAuditLogDoc(collectorName, collectorEmail, 'এন্ট্রি মুছা হয়েছে', `${member.name} — ${iso}`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -414,7 +491,7 @@ function ChorkiApp() {
         },
       };
     });
-    appendLocalAudit('এন্ট্রি মুছা হয়েছে', `${member.name} — ${iso}`);
+    logAuditInBackground('এন্ট্রি মুছা হয়েছে', `${member.name} — ${iso}`);
     notify('এন্ট্রি মুছে ফেলা হয়েছে।');
   };
 
@@ -428,7 +505,6 @@ function ChorkiApp() {
         await batchSaveWeeklyEntries(
           items.map((it) => ({ memberIdNum: it.member.id, entry: it.entry }))
         );
-        await addAuditLogDoc(collectorName, collectorEmail, auditAction, auditDetail);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -446,7 +522,7 @@ function ChorkiApp() {
       }
       return { ...prev, entriesByMember: nextEntries };
     });
-    appendLocalAudit(auditAction, auditDetail);
+    logAuditInBackground(auditAction, auditDetail);
   };
 
   const handleSaveMember = async (
@@ -459,7 +535,6 @@ function ChorkiApp() {
     if (!isDemoMode) {
       try {
         await upsertMemberDoc(member, isUpdate, prevLinkedEmail);
-        await addAuditLogDoc(collectorName, collectorEmail, auditAction, auditDetail);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -472,14 +547,13 @@ function ChorkiApp() {
         : [...prev.members, member].sort((a, b) => a.id - b.id);
       return { ...prev, members: nextMembers };
     });
-    appendLocalAudit(auditAction, auditDetail);
+    logAuditInBackground(auditAction, auditDetail);
   };
 
   const handleDeleteMember = async (member: MemberRecord) => {
     if (!isDemoMode) {
       try {
         await deleteMemberDoc(member);
-        await addAuditLogDoc(collectorName, collectorEmail, 'সদস্য স্থায়ীভাবে মুছা হয়েছে', `${member.name} (#${member.code})`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -495,16 +569,13 @@ function ChorkiApp() {
         entriesByMember: nextEntries,
       };
     });
-    appendLocalAudit('সদস্য স্থায়ীভাবে মুছা হয়েছে', `${member.name} (#${toBnDigits(member.code)})`);
+    logAuditInBackground('সদস্য স্থায়ীভাবে মুছা হয়েছে', `${member.name} (#${toBnDigits(member.code)})`);
   };
 
   const handleBulkAddMembers = async (members: MemberRecord[]) => {
     if (!isDemoMode) {
       try {
-        for (const m of members) {
-          await upsertMemberDoc(m, false, '');
-        }
-        await addAuditLogDoc(collectorName, collectorEmail, 'একাধিক সদস্য যোগ', `${toBnDigits(members.length)} জন সদস্য`);
+        await Promise.all(members.map((m) => upsertMemberDoc(m, false, '')));
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -514,28 +585,26 @@ function ChorkiApp() {
       ...prev,
       members: [...prev.members, ...members].sort((a, b) => a.id - b.id),
     }));
-    appendLocalAudit('একাধিক সদস্য যোগ', `${toBnDigits(members.length)} জন সদস্য`);
+    logAuditInBackground('একাধিক সদস্য যোগ', `${toBnDigits(members.length)} জন সদস্য`);
   };
 
   const handleSaveConfig = async (config: SamityConfig) => {
     if (!isDemoMode) {
       try {
         await saveConfigDoc(config);
-        await addAuditLogDoc(collectorName, collectorEmail, 'নিয়মাবলী পরিবর্তন', `শেয়ার ৳${config.sharePrice}, জরিমানা ৳${config.finePerWeek}`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
       }
     }
     setSamityState((prev) => ({ ...prev, config }));
-    appendLocalAudit('নিয়মাবলী পরিবর্তন', `শেয়ার ৳${toBnDigits(config.sharePrice)}, জরিমানা ৳${toBnDigits(config.finePerWeek)}`);
+    logAuditInBackground('নিয়মাবলী পরিবর্তন', `শেয়ার ৳${toBnDigits(config.sharePrice)}, জরিমানা ৳${toBnDigits(config.finePerWeek)}`);
   };
 
   const handleSaveOfficer = async (officer: OfficerRecord, isUpdate: boolean) => {
     if (!isDemoMode) {
       try {
         await upsertOfficerDoc(officer, isUpdate);
-        await addAuditLogDoc(collectorName, collectorEmail, 'পরিচালক হালনাগাদ', `${officer.name} (${officer.role})`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -548,14 +617,13 @@ function ChorkiApp() {
         : [...prev.officers, officer];
       return { ...prev, officers: next };
     });
-    appendLocalAudit('পরিচালক হালনাগাদ', `${officer.name} (${officer.role})`);
+    logAuditInBackground('পরিচালক হালনাগাদ', `${officer.name} (${officer.role})`);
   };
 
   const handleDeleteOfficer = async (email: string) => {
     if (!isDemoMode) {
       try {
         await deleteOfficerDoc(email);
-        await addAuditLogDoc(collectorName, collectorEmail, 'পরিচালক অপসারণ', email);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -565,7 +633,7 @@ function ChorkiApp() {
       ...prev,
       officers: prev.officers.filter((o) => o.email.toLowerCase() !== email.toLowerCase()),
     }));
-    appendLocalAudit('পরিচালক অপসারণ', email);
+    logAuditInBackground('পরিচালক অপসারণ', email);
     notify('পরিচালকের প্রবেশাধিকার বাতিল হয়েছে।');
   };
 
@@ -573,7 +641,6 @@ function ChorkiApp() {
     if (!isDemoMode) {
       try {
         await upsertCashEntryDoc(entry, isUpdate);
-        await addAuditLogDoc(collectorName, collectorEmail, entry.type === 'income' ? 'অন্যান্য আয়' : 'খরচ', `${entry.title} — ৳${entry.amount}`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -583,14 +650,13 @@ function ChorkiApp() {
       ...prev,
       cashEntries: [entry, ...prev.cashEntries.filter((c) => c.id !== entry.id)],
     }));
-    appendLocalAudit(entry.type === 'income' ? 'অন্যান্য আয়' : 'খরচ', `${entry.title} — ৳${toBnDigits(entry.amount)}`);
+    logAuditInBackground(entry.type === 'income' ? 'অন্যান্য আয়' : 'খরচ', `${entry.title} — ৳${toBnDigits(entry.amount)}`);
   };
 
   const handleDeleteCashEntry = async (id: string) => {
     if (!isDemoMode) {
       try {
         await deleteCashEntryDoc(id);
-        await addAuditLogDoc(collectorName, collectorEmail, 'ক্যাশ এন্ট্রি মুছা হয়েছে', id);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -600,7 +666,7 @@ function ChorkiApp() {
       ...prev,
       cashEntries: prev.cashEntries.filter((c) => c.id !== id),
     }));
-    appendLocalAudit('ক্যাশ এন্ট্রি মুছা হয়েছে', id);
+    logAuditInBackground('ক্যাশ এন্ট্রি মুছা হয়েছে', id);
     notify('ক্যাশ এন্ট্রি মুছে ফেলা হয়েছে।');
   };
 
@@ -614,7 +680,6 @@ function ChorkiApp() {
           parsed.startIso,
           samityState.config
         );
-        await addAuditLogDoc(collectorName, collectorEmail, 'ব্যাকআপ ইমপোর্ট', `${toBnDigits(parsed.members.length)} জন সদস্য`);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
         return;
@@ -627,15 +692,16 @@ function ChorkiApp() {
       entriesByMember: parsed.entriesByMember,
       cashEntries: parsed.cashEntries,
     }));
-    appendLocalAudit('ব্যাকআপ ইমপোর্ট', `${toBnDigits(parsed.members.length)} জন সদস্য`);
+    logAuditInBackground('ব্যাকআপ ইমপোর্ট', `${toBnDigits(parsed.members.length)} জন সদস্য`);
   };
 
   const handleLoadOfficialMembers = () => {
     setConfirmOpts({
       title: '১০২ জন সদস্যের মূল তালিকা লোড করবেন?',
-      description: `সমিতি শুরুর তারিখ ২০/১১/২০২৬ নির্ধারণ করে ১০২ জন সদস্য (মোট ${toBnDigits(OFFICIAL_TOTAL_SHARES)}টি শেয়ার, খতিয়ান পৃষ্ঠা ২–২০৫) সংরক্ষণ করা হবে।\n\nএটি চালিয়ে যেতে চান?`,
+      description: 'সমিতি শুরুর তারিখ ২০/১১/২০২৬ নির্ধারণ করে ১০২ জন সদস্য (মোট ৩৮৭টি শেয়ার, খতিয়ান পৃষ্ঠা ২–২০৫) সংরক্ষণ করা হবে।\n\nএটি চালিয়ে যেতে চান?',
       confirmLabel: 'হ্যাঁ, লোড করুন',
       onConfirm: async () => {
+        const { buildOfficialMembers, OFFICIAL_TOTAL_SHARES } = await import('./domain/chorkiMembers');
         const officialMembers = buildOfficialMembers(OFFICIAL_START_ISO, samityState.config.address);
         if (!isDemoMode) {
           try {
@@ -643,12 +709,6 @@ function ChorkiApp() {
               officialMembers,
               OFFICIAL_START_ISO,
               samityState.config
-            );
-            await addAuditLogDoc(
-              collectorName,
-              collectorEmail,
-              'মূল তালিকা লোড',
-              `২০/১১/২০২৬ থেকে শুরু — ১০২ জন সদস্য (${toBnDigits(OFFICIAL_TOTAL_SHARES)} শেয়ার)`
             );
           } catch (err) {
             notify(parseFriendlyError(err), 'err');
@@ -661,7 +721,7 @@ function ChorkiApp() {
           members: officialMembers,
         }));
         setSelectedFridayIso(OFFICIAL_START_ISO);
-        appendLocalAudit(
+        logAuditInBackground(
           'মূল তালিকা লোড',
           `২০/১১/২০২৬ থেকে শুরু — ১০২ জন সদস্য (${toBnDigits(OFFICIAL_TOTAL_SHARES)} শেয়ার)`
         );
@@ -676,7 +736,14 @@ function ChorkiApp() {
     return (
       <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-4">
         <div className="text-center space-y-2">
-          <img src="/chorki-logo.png" alt="চরকী সঞ্চয় সমিতি" className="w-12 h-12 rounded-xl mx-auto" />
+          <img
+            src="/chorki-logo.png"
+            alt="চরকী সঞ্চয় সমিতি"
+            width={48}
+            height={48}
+            decoding="async"
+            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde5df] p-0.5"
+          />
           <p className="text-sm font-semibold text-[#0e5a36]">লোড হচ্ছে...</p>
         </div>
       </div>
@@ -687,12 +754,14 @@ function ChorkiApp() {
   if (!isDemoMode && access?.role === 'member' && portalData) {
     return (
       <>
-        <MemberPortalView
-          config={portalData.config}
-          member={portalData.member}
-          entries={portalData.entries}
-          onExit={handleSignOut}
-        />
+        <Suspense fallback={<ViewFallback />}>
+          <MemberPortalView
+            config={portalData.config}
+            member={portalData.member}
+            entries={portalData.entries}
+            onExit={handleSignOut}
+          />
+        </Suspense>
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
       </>
     );
@@ -703,13 +772,15 @@ function ChorkiApp() {
     const sampleMember = samityState.members[0];
     return (
       <>
-        <MemberPortalView
-          config={samityState.config}
-          member={sampleMember}
-          entries={samityState.entriesByMember[memberDocId(sampleMember.id)] || {}}
-          isDemoPreview
-          onExit={() => setDemoMemberPreview(false)}
-        />
+        <Suspense fallback={<ViewFallback />}>
+          <MemberPortalView
+            config={samityState.config}
+            member={sampleMember}
+            entries={samityState.entriesByMember[memberDocId(sampleMember.id)] || {}}
+            isDemoPreview
+            onExit={() => setDemoMemberPreview(false)}
+          />
+        </Suspense>
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
       </>
     );
@@ -738,85 +809,91 @@ function ChorkiApp() {
 
   return (
     <>
-      <AppShell
-        config={samityState.config}
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        userRole={isDemoMode ? 'admin' : access?.role || 'officer'}
-        userDisplayName={isDemoMode ? 'পরিচালক (ডেমো)' : access?.displayName || 'ব্যবহারকারী'}
-        userSubtitle={isDemoMode ? 'লোকাল প্রিভিউ' : access?.officerRole || access?.email || ''}
-        isDemo={isDemoMode}
-        onSignOut={handleSignOut}
-        onToggleDemoMemberPreview={isDemoMode ? () => setDemoMemberPreview(true) : undefined}
-      >
-        {activeTab === 'dashboard' && (
-          <DashboardView
-            state={samityState}
-            selectedFridayIso={selectedFridayIso}
-            onNavigate={setActiveTab}
-            onQuickAddMember={() => {
-              setQuickAddMemberTrigger(true);
-              setActiveTab('members');
-            }}
-            onLoadOfficialMembers={handleLoadOfficialMembers}
-          />
-        )}
+      <Suspense fallback={<ViewFallback />}>
+        <AppShell
+          config={samityState.config}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          userRole={isDemoMode ? 'admin' : access?.role || 'officer'}
+          userDisplayName={isDemoMode ? 'পরিচালক (ডেমো)' : access?.displayName || 'ব্যবহারকারী'}
+          userSubtitle={isDemoMode ? 'লোকাল প্রিভিউ' : access?.officerRole || access?.email || ''}
+          isDemo={isDemoMode}
+          onSignOut={handleSignOut}
+          onToggleDemoMemberPreview={isDemoMode ? () => setDemoMemberPreview(true) : undefined}
+        >
+          <Suspense fallback={<ViewFallback />}>
+            {activeTab === 'dashboard' && (
+              <DashboardView
+                state={samityState}
+                selectedFridayIso={selectedFridayIso}
+                onSelectFriday={setSelectedFridayIso}
+                onNavigate={setActiveTab}
+                onQuickAddMember={() => {
+                  setQuickAddMemberTrigger(true);
+                  setActiveTab('members');
+                }}
+                onLoadOfficialMembers={handleLoadOfficialMembers}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'collection' && (
-          <CollectionView
-            state={samityState}
-            selectedFridayIso={selectedFridayIso}
-            onSelectFriday={setSelectedFridayIso}
-            collectorName={collectorName}
-            onSaveEntry={handleSaveEntry}
-            onDeleteEntry={handleDeleteEntry}
-            onBatchSaveEntries={handleBatchSaveEntries}
-            onRequestConfirm={setConfirmOpts}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === 'collection' && (
+              <CollectionView
+                state={samityState}
+                selectedFridayIso={selectedFridayIso}
+                onSelectFriday={setSelectedFridayIso}
+                collectorName={collectorName}
+                onSaveEntry={handleSaveEntry}
+                onDeleteEntry={handleDeleteEntry}
+                onBatchSaveEntries={handleBatchSaveEntries}
+                onRequestConfirm={setConfirmOpts}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'members' && (
-          <MembersView
-            state={samityState}
-            isAdmin={effectiveIsAdmin}
-            initialAddModalOpen={quickAddMemberTrigger}
-            onClearInitialAddModal={() => setQuickAddMemberTrigger(false)}
-            onSaveMember={handleSaveMember}
-            onDeleteMember={handleDeleteMember}
-            onBulkAddMembers={handleBulkAddMembers}
-            onRequestConfirm={setConfirmOpts}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === 'members' && (
+              <MembersView
+                state={samityState}
+                isAdmin={effectiveIsAdmin}
+                initialAddModalOpen={quickAddMemberTrigger}
+                onClearInitialAddModal={() => setQuickAddMemberTrigger(false)}
+                onSaveMember={handleSaveMember}
+                onDeleteMember={handleDeleteMember}
+                onBulkAddMembers={handleBulkAddMembers}
+                onRequestConfirm={setConfirmOpts}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'khotiyan' && (
-          <KhotiyanView
-            state={samityState}
-            selectedFridayIso={selectedFridayIso}
-            onSelectFriday={setSelectedFridayIso}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === 'khotiyan' && (
+              <KhotiyanView
+                state={samityState}
+                selectedFridayIso={selectedFridayIso}
+                onSelectFriday={setSelectedFridayIso}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'settings' && (
-          <SettingsView
-            state={samityState}
-            isAdmin={effectiveIsAdmin}
-            isDemo={isDemoMode}
-            collectorName={collectorName}
-            onSaveConfig={handleSaveConfig}
-            onSaveOfficer={handleSaveOfficer}
-            onDeleteOfficer={handleDeleteOfficer}
-            onSaveCashEntry={handleSaveCashEntry}
-            onDeleteCashEntry={handleDeleteCashEntry}
-            onImportBackup={handleImportBackup}
-            onLoadOfficialMembers={handleLoadOfficialMembers}
-            onRequestConfirm={setConfirmOpts}
-            onNotify={notify}
-          />
-        )}
-      </AppShell>
+            {activeTab === 'settings' && (
+              <SettingsView
+                state={samityState}
+                isAdmin={effectiveIsAdmin}
+                isDemo={isDemoMode}
+                collectorName={collectorName}
+                onSaveConfig={handleSaveConfig}
+                onSaveOfficer={handleSaveOfficer}
+                onDeleteOfficer={handleDeleteOfficer}
+                onSaveCashEntry={handleSaveCashEntry}
+                onDeleteCashEntry={handleDeleteCashEntry}
+                onImportBackup={handleImportBackup}
+                onLoadOfficialMembers={handleLoadOfficialMembers}
+                onRequestConfirm={setConfirmOpts}
+                onNotify={notify}
+              />
+            )}
+          </Suspense>
+        </AppShell>
+      </Suspense>
 
       <ConfirmDialog options={confirmOpts} onClose={() => setConfirmOpts(null)} />
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />

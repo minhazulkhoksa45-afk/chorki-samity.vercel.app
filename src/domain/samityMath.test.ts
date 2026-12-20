@@ -5,9 +5,13 @@ import {
   buildSingleTickEntry,
   buildSingleUntickEntry,
   calcServiceCharge,
+  computeArrearsWatchlist,
   computeCooperativeSummary,
+  computeMemberBalances,
   computeMemberLedger,
   computeMemberWeekStatus,
+  computeMonthlyReport,
+  computeWeeklyReport,
   csvCell,
   emailToKey,
   formatBnMoney,
@@ -194,4 +198,70 @@ test('service charge, money formatting, cash summary, emailToKey, csv escaping, 
   assert.equal(imported.members[0].currentShares, 3);
   assert.equal(imported.entriesByMember.m001['2026-11-06'].savings, 300);
   assert.equal(imported.cashEntries[0].amount, 20);
+});
+
+test('weekly report, monthly report, arrears watchlist, and fast balance sum are exact', () => {
+  const m1 = makeMember(1, 2, '2026-11-06');
+  const m2 = makeMember(2, 1, '2026-11-06');
+  const state: SamityState = {
+    config: { ...DEFAULT_CONFIG, startIso: '2026-11-06', finePerWeek: 10 },
+    officers: [],
+    members: [m1, m2],
+    entriesByMember: {
+      m001: {
+        '2026-11-06': {
+          iso: '2026-11-06', savings: 200, withdraw: 0, loanOut: 1000, loanIn: 0,
+          charge: 0, fine: 0, fineWaived: false, waivedAmount: 0, waiveNote: '',
+          paid: true, covers: [], collector: 'ক্যাশিয়ার', note: '',
+        },
+        '2026-11-13': {
+          iso: '2026-11-13', savings: 200, withdraw: 50, loanOut: 0, loanIn: 300,
+          charge: 5, fine: 0, fineWaived: true, waivedAmount: 10, waiveNote: 'অসুস্থতা',
+          paid: true, covers: [], collector: 'ক্যাশিয়ার', note: '',
+        },
+      },
+      m002: {},
+    },
+    cashEntries: [
+      { id: 'c1', type: 'income', title: 'ভর্তি ফি', amount: 120, dateIso: '2026-11-06', collector: 'ক্যাশিয়ার', note: '' },
+      { id: 'c2', type: 'expense', title: 'খাতা ও কলম', amount: 40, dateIso: '2026-11-15', collector: 'ক্যাশিয়ার', note: '' },
+    ],
+    auditLogs: [],
+  };
+
+  const w1 = computeWeeklyReport(state, '2026-11-06');
+  assert.equal(w1.paidCount, 1);
+  assert.equal(w1.unpaidCount, 1);
+  assert.equal(w1.collectionPercent, 50);
+  assert.equal(w1.savingsIn, 200);
+  assert.equal(w1.loanOut, 1000);
+  assert.equal(w1.otherIncomeIn, 120);
+  assert.equal(w1.totalInflow, 320);
+  assert.equal(w1.totalOutflow, 1000);
+  assert.equal(w1.netCashFlow, -680);
+
+  const month = computeMonthlyReport(state, '2026-11');
+  assert.equal(month.savingsIn, 400);
+  assert.equal(month.withdrawOut, 50);
+  assert.equal(month.loanOut, 1000);
+  assert.equal(month.loanIn, 300);
+  assert.equal(month.chargeIn, 5);
+  assert.equal(month.fineWaived, 10);
+  // Both 2026-11-06 income AND mid-week 2026-11-15 expense are included in monthly report!
+  assert.equal(month.otherIncomeIn, 120);
+  assert.equal(month.expenseOut, 40);
+  assert.equal(month.totalInflow, 825);
+  assert.equal(month.totalOutflow, 1090);
+  assert.equal(month.netCashFlow, -265);
+
+  const watchlist = computeArrearsWatchlist(state, '2026-11-20', 5);
+  assert.equal(watchlist.length, 1);
+  assert.equal(watchlist[0].member.id, 2);
+  assert.equal(watchlist[0].missedWeeks, 2);
+  assert.equal(watchlist[0].savingsDue, 200);
+  assert.equal(watchlist[0].fineDue, 20);
+
+  const bal1 = computeMemberBalances(state.entriesByMember.m001);
+  assert.equal(bal1.totalSavings, 350);
+  assert.equal(bal1.loanBalance, 700);
 });

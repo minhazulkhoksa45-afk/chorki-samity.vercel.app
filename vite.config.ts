@@ -33,6 +33,41 @@ export default defineConfig(() => {
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-firebase-auth',
+                test: /node_modules[\\/](@firebase[\\/]auth|firebase[\\/]auth)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-firebase-core',
+                test: /node_modules[\\/](@firebase|firebase)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 15,
+              },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

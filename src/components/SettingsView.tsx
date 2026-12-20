@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { lazy, Suspense, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -30,8 +30,12 @@ import {
 } from '../domain/samityMath';
 import { createLocalId } from '../firebase/repository';
 import { ConfirmOptions } from './ConfirmDialog';
-import { GoogleDriveBackupCard } from './GoogleDriveBackupCard';
-import { AccessApprovalPanel } from './AccessApprovalPanel';
+const GoogleDriveBackupCard = lazy(() =>
+  import('./GoogleDriveBackupCard').then((m) => ({ default: m.GoogleDriveBackupCard }))
+);
+const AccessApprovalPanel = lazy(() =>
+  import('./AccessApprovalPanel').then((m) => ({ default: m.AccessApprovalPanel }))
+);
 
 type SettingsSection = 'cash' | 'officers' | 'rules' | 'backup' | 'logs';
 
@@ -373,13 +377,15 @@ export function SettingsView({
       {/* 2. Officers & Role Management */}
       {section === 'officers' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <AccessApprovalPanel
-            members={state.members}
-            isAdmin={isAdmin}
-            isDemo={isDemo}
-            onRequestConfirm={onRequestConfirm}
-            onNotify={onNotify}
-          />
+          <Suspense fallback={<div className="lg:col-span-7 bg-white border border-[#dde5df] rounded-xl p-5 text-sm text-[#54665c]">লোড হচ্ছে...</div>}>
+            <AccessApprovalPanel
+              members={state.members}
+              isAdmin={isAdmin}
+              isDemo={isDemo}
+              onRequestConfirm={onRequestConfirm}
+              onNotify={onNotify}
+            />
+          </Suspense>
 
           <section className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 space-y-4 h-fit">
             <div>
@@ -616,13 +622,15 @@ export function SettingsView({
       {/* 4. Backup & Legacy Import */}
       {section === 'backup' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-3xl">
-          <GoogleDriveBackupCard
-            state={state}
-            isDemo={isDemo}
-            onImportBackup={onImportBackup}
-            onRequestConfirm={onRequestConfirm}
-            onNotify={onNotify}
-          />
+          <Suspense fallback={<div className="bg-white border border-[#dde5df] rounded-xl p-5 text-sm text-[#54665c]">লোড হচ্ছে...</div>}>
+            <GoogleDriveBackupCard
+              state={state}
+              isDemo={isDemo}
+              onImportBackup={onImportBackup}
+              onRequestConfirm={onRequestConfirm}
+              onNotify={onNotify}
+            />
+          </Suspense>
 
           <div className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-3">
             <h3 className="text-base font-bold text-[#14211a]">JSON ব্যাকআপ ডাউনলোড</h3>

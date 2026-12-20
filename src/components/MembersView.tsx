@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   UserPlus,
   Search,
@@ -21,6 +21,7 @@ import {
 import {
   ALL_FRIDAYS,
   clampShares,
+  computeMemberBalances,
   computeMemberLedger,
   formatBnMoney,
   formatIsoToBnDate,
@@ -60,6 +61,7 @@ export function MembersView({
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<MemberFilter>('active');
   const [selectedMemberId, setSelectedMemberId] = useState<number | null>(null);
   const [editingMember, setEditingMember] = useState<MemberRecord | null>(null);
@@ -122,9 +124,9 @@ export function MembersView({
     return state.members.filter((m) => {
       if (filter === 'active' && m.inactive) return false;
       if (filter === 'inactive' && !m.inactive) return false;
-      return memberMatchesQuery(m, query);
+      return memberMatchesQuery(m, deferredQuery);
     });
-  }, [state.members, filter, query]);
+  }, [state.members, filter, deferredQuery]);
 
   const selectedMember = useMemo(
     () => state.members.find((m) => m.id === selectedMemberId) || null,
@@ -140,11 +142,10 @@ export function MembersView({
   const ledgersByMemberId = useMemo(() => {
     const map: Record<number, { totalSavings: number; loanBalance: number }> = {};
     for (const m of state.members) {
-      const l = computeMemberLedger(m, state.entriesByMember[memberDocId(m.id)], state.config);
-      map[m.id] = { totalSavings: l.totalSavings, loanBalance: l.loanBalance };
+      map[m.id] = computeMemberBalances(state.entriesByMember[memberDocId(m.id)]);
     }
     return map;
-  }, [state.members, state.entriesByMember, state.config]);
+  }, [state.members, state.entriesByMember]);
 
   const submitMemberForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -594,8 +595,18 @@ export function MembersView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="নাম, কোড, মোবাইল বা ইমেইল দিয়ে খুঁজুন..."
-            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#c8d4cc] text-sm"
+            className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#c8d4cc] text-sm"
           />
+          {query && (
+            <button
+              type="button"
+              aria-label="অনুসন্ধান মুছুন"
+              onClick={() => setQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64756a] hover:text-[#14211a]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -644,7 +655,7 @@ export function MembersView({
               return (
                 <li
                   key={member.id}
-                  className="px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#f9fbfa]"
+                  className="cv-auto-row px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#f9fbfa]"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-x-2">

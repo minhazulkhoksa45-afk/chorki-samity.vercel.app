@@ -602,6 +602,23 @@ export function computeMemberLedger(
   };
 }
 
+/** Fast O(saved entries) balance sum for list views without building full 162-week row arrays */
+export function computeMemberBalances(
+  entries: Record<string, WeeklyEntryRecord> | undefined
+): { totalSavings: number; loanBalance: number } {
+  if (!entries) return { totalSavings: 0, loanBalance: 0 };
+  let totalSavings = 0;
+  let loanBalance = 0;
+  const isos = Object.keys(entries).sort();
+  for (const iso of isos) {
+    const r = entries[iso];
+    if (!r) continue;
+    totalSavings += (Number(r.savings) || 0) - (Number(r.withdraw) || 0);
+    loanBalance = Math.max(0, loanBalance + (Number(r.loanOut) || 0) - (Number(r.loanIn) || 0));
+  }
+  return { totalSavings: round2(totalSavings), loanBalance: round2(loanBalance) };
+}
+
 export interface CooperativeCashSummary {
   shareCapital: number;
   totalShares: number;
@@ -673,6 +690,250 @@ export function computeCooperativeSummary(state: SamityState): CooperativeCashSu
     expenseOut: round2(expenseOut),
     cashInHand,
   };
+}
+
+export interface PeriodReportTotals {
+  savingsIn: number;
+  withdrawOut: number;
+  loanOut: number;
+  loanIn: number;
+  chargeIn: number;
+  fineIn: number;
+  fineWaived: number;
+  otherIncomeIn: number;
+  expenseOut: number;
+  totalInflow: number;
+  totalOutflow: number;
+  netCashFlow: number;
+}
+
+export interface WeeklyReportSummary extends PeriodReportTotals {
+  iso: string;
+  bnSerial: string;
+  bnDate: string;
+  monthKey: string;
+  activeCount: number;
+  paidCount: number;
+  unpaidCount: number;
+  expectedSavings: number;
+  totalFineDue: number;
+  waivedMembersCount: number;
+  collectionPercent: number;
+}
+
+export interface MonthlyReportSummary extends PeriodReportTotals {
+  monthKey: string;
+  monthLabel: string;
+  weeks: WeeklyReportSummary[];
+  activeCount: number;
+  avgCollectionPercent: number;
+  totalExpectedSavings: number;
+  totalFineDueEnd: number;
+}
+
+export interface ArrearsWatchItem {
+  member: MemberRecord;
+  missedWeeks: number;
+  savingsDue: number;
+  fineDue: number;
+  isCurrentUnpaid: boolean;
+}
+
+function emptyPeriodTotals(): PeriodReportTotals {
+  return {
+    savingsIn: 0,
+    withdrawOut: 0,
+    loanOut: 0,
+    loanIn: 0,
+    chargeIn: 0,
+    fineIn: 0,
+    fineWaived: 0,
+    otherIncomeIn: 0,
+    expenseOut: 0,
+    totalInflow: 0,
+    totalOutflow: 0,
+    netCashFlow: 0,
+  };
+}
+
+function finalizePeriodTotals(t: PeriodReportTotals): PeriodReportTotals {
+  const savingsIn = round2(t.savingsIn);
+  const withdrawOut = round2(t.withdrawOut);
+  const loanOut = round2(t.loanOut);
+  const loanIn = round2(t.loanIn);
+  const chargeIn = round2(t.chargeIn);
+  const fineIn = round2(t.fineIn);
+  const fineWaived = round2(t.fineWaived);
+  const otherIncomeIn = round2(t.otherIncomeIn);
+  const expenseOut = round2(t.expenseOut);
+  const totalInflow = round2(savingsIn + loanIn + chargeIn + fineIn + otherIncomeIn);
+  const totalOutflow = round2(loanOut + withdrawOut + expenseOut);
+  return {
+    savingsIn,
+    withdrawOut,
+    loanOut,
+    loanIn,
+    chargeIn,
+    fineIn,
+    fineWaived,
+    otherIncomeIn,
+    expenseOut,
+    totalInflow,
+    totalOutflow,
+    netCashFlow: round2(totalInflow - totalOutflow),
+  };
+}
+
+/**
+ * Pure report builder for ONE specific Friday (includes savings, withdrawals,
+ * loans, repayments, service charges, fines, waivers, and cashEntries dated within that Friday).
+ */
+export function computeWeeklyReport(
+  state: SamityState,
+  iso: string,
+  includeCashWindow = true
+): WeeklyReportSummary {
+  const fri = FRI_BY_ISO[iso] || ALL_FRIDAYS[0];
+  const totals = emptyPeriodTotals();
+  let activeCount = 0;
+  let paidCount = 0;
+  let expectedSavings = 0;
+  let totalFineDue = 0;
+  let waivedMembersCount = 0;
+
+  for (const m of state.members) {
+    const entries = state.entriesByMember[memberDocId(m.id)] || {};
+    const entry = entries[fri.iso] || null;
+    if (entry) {
+      totals.savingsIn += entry.savings || 0;
+      totals.withdrawOut += entry.withdraw || 0;
+      totals.loanOut += entry.loanOut || 0;
+      totals.loanIn += entry.loanIn || 0;
+      totals.chargeIn += entry.charge || 0;
+      totals.fineIn += entry.fine || 0;
+      if (entry.fineWaived) {
+        totals.fineWaived += round2(Math.max(entry.waivedAmount || 0, state.config.finePerWeek));
+      } else {
+        totals.fineWaived += entry.waivedAmount || 0;
+      }
+    }
+
+    if (m.inactive) continue;
+    activeCount++;
+    const st = computeMemberWeekStatus(m, entries, fri.iso, state.config, fri.iso);
+    expectedSavings += st.weeklyDue;
+    if (st.isPaid) paidCount++;
+    totalFineDue += st.netFine + st.totalPreviousFineDue;
+    if (
+      st.fineWaived ||
+      st.waivedAmount > 0 ||
+      st.unpaidPreviousWeeks.some((w) => w.fineWaived || w.waivedAmount > 0)
+    ) {
+      waivedMembersCount++;
+    }
+  }
+
+  if (includeCashWindow) {
+    for (const c of state.cashEntries) {
+      if (c.dateIso !== fri.iso) continue;
+      if (c.type === 'income') totals.otherIncomeIn += c.amount || 0;
+      else totals.expenseOut += c.amount || 0;
+    }
+  }
+
+  const fin = finalizePeriodTotals(totals);
+  const unpaidCount = Math.max(0, activeCount - paidCount);
+  const collectionPercent = activeCount > 0 ? Math.round((paidCount / activeCount) * 100) : 0;
+
+  return {
+    ...fin,
+    iso: fri.iso,
+    bnSerial: fri.bnSerial,
+    bnDate: fri.bnDate,
+    monthKey: fri.monthKey,
+    activeCount,
+    paidCount,
+    unpaidCount,
+    expectedSavings: round2(expectedSavings),
+    totalFineDue: round2(totalFineDue),
+    waivedMembersCount,
+    collectionPercent,
+  };
+}
+
+/**
+ * Pure monthly report builder: aggregates all Fridays in the given YYYY-MM month
+ * plus ALL other income/expense cashEntries dated inside YYYY-MM.
+ */
+export function computeMonthlyReport(state: SamityState, monthKey: string): MonthlyReportSummary {
+  const monthMeta = MONTH_LIST.find((m) => m.key === monthKey);
+  const monthFridays = ALL_FRIDAYS.filter((f) => f.monthKey === monthKey);
+  const weeks = monthFridays.map((f) => computeWeeklyReport(state, f.iso, false));
+  const totals = emptyPeriodTotals();
+
+  for (const w of weeks) {
+    totals.savingsIn += w.savingsIn;
+    totals.withdrawOut += w.withdrawOut;
+    totals.loanOut += w.loanOut;
+    totals.loanIn += w.loanIn;
+    totals.chargeIn += w.chargeIn;
+    totals.fineIn += w.fineIn;
+    totals.fineWaived += w.fineWaived;
+  }
+
+  // Include ALL cash entries dated anywhere in this month (not only on Fridays)
+  for (const c of state.cashEntries) {
+    if (!c.dateIso.startsWith(monthKey)) continue;
+    if (c.type === 'income') totals.otherIncomeIn += c.amount || 0;
+    else totals.expenseOut += c.amount || 0;
+  }
+
+  const fin = finalizePeriodTotals(totals);
+  const activeCount = weeks[0]?.activeCount ?? state.members.filter((m) => !m.inactive).length;
+  const totalExpectedSavings = round2(weeks.reduce((s, w) => s + w.expectedSavings, 0));
+  const totalFineDueEnd = weeks.length > 0 ? weeks[weeks.length - 1].totalFineDue : 0;
+  const avgCollectionPercent =
+    weeks.length > 0
+      ? Math.round(weeks.reduce((s, w) => s + w.collectionPercent, 0) / weeks.length)
+      : 0;
+
+  return {
+    ...fin,
+    monthKey,
+    monthLabel: monthMeta?.label || monthKey,
+    weeks,
+    activeCount,
+    avgCollectionPercent,
+    totalExpectedSavings,
+    totalFineDueEnd,
+  };
+}
+
+/**
+ * Pure helper returning active members who have unpaid past weeks (sorted highest arrears first).
+ */
+export function computeArrearsWatchlist(
+  state: SamityState,
+  iso: string,
+  maxItems = 6
+): ArrearsWatchItem[] {
+  const items: ArrearsWatchItem[] = [];
+  for (const m of state.members) {
+    if (m.inactive) continue;
+    const entries = state.entriesByMember[memberDocId(m.id)] || {};
+    const st = computeMemberWeekStatus(m, entries, iso, state.config, iso);
+    const missedWeeks = st.unpaidPreviousWeeks.length;
+    if (missedWeeks === 0) continue;
+    items.push({
+      member: m,
+      missedWeeks,
+      savingsDue: st.totalPreviousSavingsDue,
+      fineDue: st.totalPreviousFineDue,
+      isCurrentUnpaid: !st.isPaid,
+    });
+  }
+  items.sort((a, b) => b.missedWeeks - a.missedWeeks || b.savingsDue - a.savingsDue || a.member.id - b.member.id);
+  return items.slice(0, maxItems);
 }
 
 export function memberMatchesQuery(member: MemberRecord, rawQuery: string): boolean {

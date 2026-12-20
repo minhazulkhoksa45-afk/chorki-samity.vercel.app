@@ -52,6 +52,9 @@ export function MemberPortalView({
             <img
               src="/chorki-logo.png"
               alt={config.name}
+              width={40}
+              height={40}
+              decoding="async"
               className="w-10 h-10 rounded-lg object-cover bg-white shrink-0"
             />
             <div className="min-w-0">

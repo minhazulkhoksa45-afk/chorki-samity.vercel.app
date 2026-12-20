@@ -5,7 +5,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   limit,
   orderBy,
   query,
@@ -219,6 +221,161 @@ export async function resolveUserAccess(user: User): Promise<ResolvedUserAccess>
   return { role: 'none', displayName: baseName, email, loginLabel, authMethod };
 }
 
+function parseConfigSnap(cfgRes: Awaited<ReturnType<typeof getDoc>> | null): SamityConfig {
+  let config: SamityConfig = { ...DEFAULT_CONFIG };
+  if (cfgRes && cfgRes.exists()) {
+    const d = cfgRes.data() as Record<string, unknown>;
+    config = {
+      name: String(d.name || DEFAULT_CONFIG.name),
+      address: String(d.address || DEFAULT_CONFIG.address),
+      established: String(d.established || DEFAULT_CONFIG.established),
+      sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
+      maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
+      finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
+      chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
+      startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
+    };
+  }
+  return config;
+}
+
+function parseStaffSnapshots(
+  cfgRes: Awaited<ReturnType<typeof getDoc>> | null,
+  offRes: Awaited<ReturnType<typeof getDocs>> | null,
+  memRes: Awaited<ReturnType<typeof getDocs>> | null,
+  entriesRes: Awaited<ReturnType<typeof getDocs>> | null,
+  expRes: Awaited<ReturnType<typeof getDocs>> | null,
+  logRes: Awaited<ReturnType<typeof getDocs>> | null
+): SamityState {
+  const config = parseConfigSnap(cfgRes);
+
+  const officers: OfficerRecord[] = [];
+  if (offRes) {
+    offRes.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      if (d.email && typeof d.active === 'boolean') {
+        officers.push({
+          email: String(d.email).toLowerCase(),
+          name: String(d.name || ''),
+          role: (d.role as OfficerRole) || 'ক্যাশিয়ার',
+          active: d.active,
+        });
+      }
+    });
+  }
+
+  const members: MemberRecord[] = [];
+  if (memRes) {
+    memRes.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const id = Number(d.id);
+      if (!(id > 0)) return;
+      members.push({
+        id,
+        code: String(d.code || String(id).padStart(2, '0')),
+        name: String(d.name || ''),
+        guardian: String(d.guardian || ''),
+        phone: String(d.phone || ''),
+        address: String(d.address || ''),
+        linkedEmail: String(d.linkedEmail || '').toLowerCase(),
+        joinedIso: isValidIso(d.joinedIso) ? d.joinedIso : config.startIso,
+        currentShares: Number(d.currentShares) || 1,
+        shareHistory: Array.isArray(d.shareHistory) && d.shareHistory.length > 0
+          ? d.shareHistory as MemberRecord['shareHistory']
+          : [{ effectiveFrom: config.startIso, shares: Number(d.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
+        inactive: !!d.inactive,
+      });
+    });
+    members.sort((a, b) => a.id - b.id);
+  }
+
+  const entriesByMember: Record<string, Record<string, WeeklyEntryRecord>> = {};
+  if (entriesRes) {
+    entriesRes.forEach((eDoc) => {
+      const parentMemberDoc = eDoc.ref.parent.parent;
+      if (!parentMemberDoc) return;
+      const mid = parentMemberDoc.id;
+      const d = eDoc.data() as Record<string, unknown>;
+      const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
+      if (!isValidIso(iso)) return;
+      if (!entriesByMember[mid]) entriesByMember[mid] = {};
+      entriesByMember[mid][iso] = {
+        iso,
+        savings: Number(d.savings) || 0,
+        withdraw: Number(d.withdraw) || 0,
+        loanOut: Number(d.loanOut) || 0,
+        loanIn: Number(d.loanIn) || 0,
+        charge: Number(d.charge) || 0,
+        fine: Number(d.fine) || 0,
+        fineWaived: !!d.fineWaived,
+        waivedAmount: Number(d.waivedAmount) || 0,
+        waiveNote: String(d.waiveNote || ''),
+        paid: !!d.paid,
+        covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
+        collector: String(d.collector || ''),
+        note: String(d.note || ''),
+        updatedAtMs: toTimestampMs(d.updatedAt),
+      };
+    });
+  }
+
+  const cashEntries: CashEntryRecord[] = [];
+  if (expRes) {
+    expRes.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      cashEntries.push({
+        id: String(d.id || docSnap.id),
+        type: d.type === 'income' ? 'income' : 'expense',
+        title: String(d.title || ''),
+        amount: Number(d.amount) || 0,
+        dateIso: isValidIso(d.dateIso) ? d.dateIso : config.startIso,
+        collector: String(d.collector || ''),
+        note: String(d.note || ''),
+      });
+    });
+    cashEntries.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }
+
+  const auditLogs: AuditLogRecord[] = [];
+  if (logRes) {
+    logRes.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      auditLogs.push({
+        id: String(d.id || docSnap.id),
+        who: String(d.who || ''),
+        whoEmail: String(d.whoEmail || ''),
+        action: String(d.action || ''),
+        detail: String(d.detail || ''),
+        createdAtMs: toTimestampMs(d.createdAt),
+      });
+    });
+    auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+
+  return { config, officers, members, entriesByMember, cashEntries, auditLogs };
+}
+
+/**
+ * Fast cache-only read from Firestore IndexedDB so returning staff see the dashboard
+ * instantaneously before live cloud data finishes refreshing.
+ */
+export async function loadStaffSamityStateFromCache(): Promise<SamityState | null> {
+  try {
+    const [cfgRes, offRes, memRes, entriesRes, expRes, logRes] = await Promise.all([
+      getDocFromCache(doc(db, 'samity', 'config')).catch(() => null),
+      getDocsFromCache(query(collection(db, 'officers'), limit(50))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'members'), limit(300))).catch(() => null),
+      getDocsFromCache(query(collectionGroup(db, 'entries'), limit(5000))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'expenses'), limit(300))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(() => null),
+    ]);
+    if (!memRes || memRes.empty) return null;
+    return parseStaffSnapshots(cfgRes, offRes, memRes, entriesRes, expRes, logRes);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Load full cooperative state for Admin / Officers in ONE parallel round-trip
  * using collectionGroup('entries') instead of 102 sequential subcollection queries.
@@ -253,72 +410,63 @@ export async function loadStaffSamityState(): Promise<SamityState> {
     }),
   ]);
 
-  let config: SamityConfig = { ...DEFAULT_CONFIG };
-  if (cfgRes && cfgRes.exists()) {
-    const d = cfgRes.data();
-    config = {
-      name: String(d.name || DEFAULT_CONFIG.name),
-      address: String(d.address || DEFAULT_CONFIG.address),
-      established: String(d.established || DEFAULT_CONFIG.established),
-      sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
-      maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
-      finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
-      chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
-      startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
-    };
-  }
+  return parseStaffSnapshots(cfgRes, offRes, memRes, entriesRes, expRes, logRes);
+}
 
-  const officers: OfficerRecord[] = [];
-  if (offRes) {
-    offRes.forEach((docSnap) => {
-      const d = docSnap.data();
-      if (d.email && typeof d.active === 'boolean') {
-        officers.push({
-          email: String(d.email).toLowerCase(),
-          name: String(d.name || ''),
-          role: (d.role as OfficerRole) || 'ক্যাশিয়ার',
-          active: d.active,
-        });
-      }
-    });
+/** Fast cache-only read for a linked member so their passbook opens instantly */
+export async function loadMemberPortalDataFromCache(memberId: string): Promise<{
+  config: SamityConfig;
+  member: MemberRecord;
+  entries: Record<string, WeeklyEntryRecord>;
+} | null> {
+  try {
+    const [cfgSnap, memSnap, entriesSnap] = await Promise.all([
+      getDocFromCache(doc(db, 'samity', 'config')).catch(() => null),
+      getDocFromCache(doc(db, 'members', memberId)).catch(() => null),
+      getDocsFromCache(query(collection(db, 'members', memberId, 'entries'), limit(250))).catch(() => null),
+    ]);
+    if (!memSnap || !memSnap.exists()) return null;
+    return parseMemberPortalSnapshots(cfgSnap, memSnap, entriesSnap);
+  } catch {
+    return null;
   }
+}
 
-  const members: MemberRecord[] = [];
-  if (memRes) {
-    memRes.forEach((docSnap) => {
-      const d = docSnap.data();
-      const id = Number(d.id);
-      if (!(id > 0)) return;
-      members.push({
-        id,
-        code: String(d.code || String(id).padStart(2, '0')),
-        name: String(d.name || ''),
-        guardian: String(d.guardian || ''),
-        phone: String(d.phone || ''),
-        address: String(d.address || ''),
-        linkedEmail: String(d.linkedEmail || '').toLowerCase(),
-        joinedIso: isValidIso(d.joinedIso) ? d.joinedIso : config.startIso,
-        currentShares: Number(d.currentShares) || 1,
-        shareHistory: Array.isArray(d.shareHistory) && d.shareHistory.length > 0
-          ? d.shareHistory
-          : [{ effectiveFrom: config.startIso, shares: Number(d.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
-        inactive: !!d.inactive,
-      });
-    });
-    members.sort((a, b) => a.id - b.id);
-  }
+function parseMemberPortalSnapshots(
+  cfgSnap: Awaited<ReturnType<typeof getDoc>> | null,
+  memSnap: Awaited<ReturnType<typeof getDoc>>,
+  entriesSnap: Awaited<ReturnType<typeof getDocs>> | null
+): {
+  config: SamityConfig;
+  member: MemberRecord;
+  entries: Record<string, WeeklyEntryRecord>;
+} {
+  const config = parseConfigSnap(cfgSnap);
+  const md = memSnap.data() as Record<string, unknown>;
+  const id = Number(md.id);
+  const member: MemberRecord = {
+    id,
+    code: String(md.code || String(id).padStart(2, '0')),
+    name: String(md.name || ''),
+    guardian: String(md.guardian || ''),
+    phone: String(md.phone || ''),
+    address: String(md.address || ''),
+    linkedEmail: String(md.linkedEmail || '').toLowerCase(),
+    joinedIso: isValidIso(md.joinedIso) ? md.joinedIso : config.startIso,
+    currentShares: Number(md.currentShares) || 1,
+    shareHistory: Array.isArray(md.shareHistory) && md.shareHistory.length > 0
+      ? md.shareHistory as MemberRecord['shareHistory']
+      : [{ effectiveFrom: config.startIso, shares: Number(md.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
+    inactive: !!md.inactive,
+  };
 
-  const entriesByMember: Record<string, Record<string, WeeklyEntryRecord>> = {};
-  if (entriesRes) {
-    entriesRes.forEach((eDoc) => {
-      const parentMemberDoc = eDoc.ref.parent.parent;
-      if (!parentMemberDoc) return;
-      const mid = parentMemberDoc.id;
-      const d = eDoc.data();
+  const entries: Record<string, WeeklyEntryRecord> = {};
+  if (entriesSnap) {
+    entriesSnap.forEach((eDoc) => {
+      const d = eDoc.data() as Record<string, unknown>;
       const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
       if (!isValidIso(iso)) return;
-      if (!entriesByMember[mid]) entriesByMember[mid] = {};
-      entriesByMember[mid][iso] = {
+      entries[iso] = {
         iso,
         savings: Number(d.savings) || 0,
         withdraw: Number(d.withdraw) || 0,
@@ -330,7 +478,7 @@ export async function loadStaffSamityState(): Promise<SamityState> {
         waivedAmount: Number(d.waivedAmount) || 0,
         waiveNote: String(d.waiveNote || ''),
         paid: !!d.paid,
-        covers: Array.isArray(d.covers) ? d.covers.filter(isValidIso) : [],
+        covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
         collector: String(d.collector || ''),
         note: String(d.note || ''),
         updatedAtMs: toTimestampMs(d.updatedAt),
@@ -338,40 +486,7 @@ export async function loadStaffSamityState(): Promise<SamityState> {
     });
   }
 
-  const cashEntries: CashEntryRecord[] = [];
-  if (expRes) {
-    expRes.forEach((docSnap) => {
-      const d = docSnap.data();
-      cashEntries.push({
-        id: String(d.id || docSnap.id),
-        type: d.type === 'income' ? 'income' : 'expense',
-        title: String(d.title || ''),
-        amount: Number(d.amount) || 0,
-        dateIso: isValidIso(d.dateIso) ? d.dateIso : config.startIso,
-        collector: String(d.collector || ''),
-        note: String(d.note || ''),
-      });
-    });
-    cashEntries.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
-  }
-
-  const auditLogs: AuditLogRecord[] = [];
-  if (logRes) {
-    logRes.forEach((docSnap) => {
-      const d = docSnap.data();
-      auditLogs.push({
-        id: String(d.id || docSnap.id),
-        who: String(d.who || ''),
-        whoEmail: String(d.whoEmail || ''),
-        action: String(d.action || ''),
-        detail: String(d.detail || ''),
-        createdAtMs: toTimestampMs(d.createdAt),
-      });
-    });
-    auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
-  }
-
-  return { config, officers, members, entriesByMember, cashEntries, auditLogs };
+  return { config, member, entries };
 }
 
 /** Strictly isolated read-only load for a linked customer/member (parallelized) */
@@ -395,69 +510,10 @@ export async function loadMemberPortalData(memberId: string): Promise<{
     }),
   ]);
 
-  let config: SamityConfig = { ...DEFAULT_CONFIG };
-  if (cfgSnap && cfgSnap.exists()) {
-    const d = cfgSnap.data();
-    config = {
-      name: String(d.name || DEFAULT_CONFIG.name),
-      address: String(d.address || DEFAULT_CONFIG.address),
-      established: String(d.established || DEFAULT_CONFIG.established),
-      sharePrice: Number(d.sharePrice) || DEFAULT_CONFIG.sharePrice,
-      maxShares: Number(d.maxShares) || DEFAULT_CONFIG.maxShares,
-      finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
-      chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
-      startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
-    };
-  }
-
   if (!memSnap || !memSnap.exists()) {
     throw new Error('আপনার সদস্য হিসাবটি পাওয়া যায়নি।');
   }
-  const md = memSnap.data();
-  const id = Number(md.id);
-  const member: MemberRecord = {
-    id,
-    code: String(md.code || String(id).padStart(2, '0')),
-    name: String(md.name || ''),
-    guardian: String(md.guardian || ''),
-    phone: String(md.phone || ''),
-    address: String(md.address || ''),
-    linkedEmail: String(md.linkedEmail || '').toLowerCase(),
-    joinedIso: isValidIso(md.joinedIso) ? md.joinedIso : config.startIso,
-    currentShares: Number(md.currentShares) || 1,
-    shareHistory: Array.isArray(md.shareHistory) && md.shareHistory.length > 0
-      ? md.shareHistory
-      : [{ effectiveFrom: config.startIso, shares: Number(md.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
-    inactive: !!md.inactive,
-  };
-
-  const entries: Record<string, WeeklyEntryRecord> = {};
-  if (entriesSnap) {
-    entriesSnap.forEach((eDoc) => {
-      const d = eDoc.data();
-      const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
-      if (!isValidIso(iso)) return;
-      entries[iso] = {
-        iso,
-        savings: Number(d.savings) || 0,
-        withdraw: Number(d.withdraw) || 0,
-        loanOut: Number(d.loanOut) || 0,
-        loanIn: Number(d.loanIn) || 0,
-        charge: Number(d.charge) || 0,
-        fine: Number(d.fine) || 0,
-        fineWaived: !!d.fineWaived,
-        waivedAmount: Number(d.waivedAmount) || 0,
-        waiveNote: String(d.waiveNote || ''),
-        paid: !!d.paid,
-        covers: Array.isArray(d.covers) ? d.covers.filter(isValidIso) : [],
-        collector: String(d.collector || ''),
-        note: String(d.note || ''),
-        updatedAtMs: toTimestampMs(d.updatedAt),
-      };
-    });
-  }
-
-  return { config, member, entries };
+  return parseMemberPortalSnapshots(cfgSnap, memSnap, entriesSnap);
 }
 
 function requireUid(): string {

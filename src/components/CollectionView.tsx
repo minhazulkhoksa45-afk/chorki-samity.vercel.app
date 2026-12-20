@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Edit3,
   Search,
@@ -85,6 +87,7 @@ export function CollectionView({
     setSelectedMonth(fridayInfo.monthKey);
   }, [fridayInfo.monthKey]);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<CollectionFilter>('all');
   const [expandedMemberId, setExpandedMemberId] = useState<number | null>(null);
   const [selectedArrearsByMember, setSelectedArrearsByMember] = useState<Record<number, string[]>>({});
@@ -140,39 +143,60 @@ export function CollectionView({
 
   const filteredRows = useMemo(() => {
     return rows.filter(({ member, status }) => {
-      if (!memberMatchesQuery(member, query)) return false;
+      if (!memberMatchesQuery(member, deferredQuery)) return false;
       if (filter === 'paid') return status.isPaid;
       if (filter === 'unpaid') return !status.isPaid;
       if (filter === 'arrears') return status.unpaidPreviousWeeks.length > 0;
       return true;
     });
-  }, [rows, query, filter]);
+  }, [rows, deferredQuery, filter]);
 
   const summary = useMemo(() => {
     let paid = 0;
     let totalSavings = 0;
+    let totalWithdraw = 0;
+    let totalLoanOut = 0;
     let totalLoanIn = 0;
     let totalCharge = 0;
     let totalFine = 0;
     let withArrears = 0;
     for (const r of rows) {
-      if (r.status.isPaid) {
-        paid++;
-        totalSavings += r.status.entry?.savings || 0;
-        totalLoanIn += r.status.entry?.loanIn || 0;
-        totalCharge += r.status.entry?.charge || 0;
-        totalFine += r.status.entry?.fine || 0;
+      if (r.status.entry) {
+        totalSavings += r.status.entry.savings || 0;
+        totalWithdraw += r.status.entry.withdraw || 0;
+        totalLoanOut += r.status.entry.loanOut || 0;
+        totalLoanIn += r.status.entry.loanIn || 0;
+        totalCharge += r.status.entry.charge || 0;
+        totalFine += r.status.entry.fine || 0;
       }
+      if (r.status.isPaid) paid++;
       if (r.status.unpaidPreviousWeeks.length > 0) withArrears++;
     }
+    const totalIn = round2(totalSavings + totalLoanIn + totalCharge + totalFine);
+    const totalOut = round2(totalLoanOut + totalWithdraw);
     return {
       total: rows.length,
       paid,
       unpaid: rows.length - paid,
       withArrears,
-      totalIn: round2(totalSavings + totalLoanIn + totalCharge + totalFine),
+      totalSavings: round2(totalSavings),
+      totalLoanOut: round2(totalLoanOut),
+      totalLoanIn: round2(totalLoanIn),
+      totalIn,
+      totalOut,
+      net: round2(totalIn - totalOut),
     };
   }, [rows]);
+
+  const currentFridayIndex = useMemo(
+    () => ALL_FRIDAYS.findIndex((f) => f.iso === selectedFridayIso),
+    [selectedFridayIso]
+  );
+
+  const stepFriday = (delta: number) => {
+    const next = ALL_FRIDAYS[currentFridayIndex + delta];
+    if (next) onSelectFriday(next.iso);
+  };
 
   // CRITICAL: Single-member single-Friday tick (NEVER touches other members or prior weeks!)
   const handleToggleSingleTick = async (member: MemberRecord, status: MemberWeekStatus) => {
@@ -434,18 +458,38 @@ export function CollectionView({
             <label htmlFor="coll-friday" className="block text-xs font-semibold text-[#35483d] mb-1">
               শুক্রবার নির্বাচন
             </label>
-            <select
-              id="coll-friday"
-              value={selectedFridayIso}
-              onChange={(e) => onSelectFriday(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
-            >
-              {monthFridays.map((f) => (
-                <option key={f.iso} value={f.iso}>
-                  সপ্তাহ #{f.bnSerial} — {f.bnDate}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center border border-[#c8d4cc] rounded-lg bg-white overflow-hidden">
+              <button
+                type="button"
+                aria-label="আগের শুক্রবার"
+                disabled={currentFridayIndex <= 0}
+                onClick={() => stepFriday(-1)}
+                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40 shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <select
+                id="coll-friday"
+                value={selectedFridayIso}
+                onChange={(e) => onSelectFriday(e.target.value)}
+                className="flex-1 min-w-0 h-10 px-2 bg-white border-x border-[#e3eae5] text-sm text-[#14211a] focus:outline-none"
+              >
+                {monthFridays.map((f) => (
+                  <option key={f.iso} value={f.iso}>
+                    সপ্তাহ #{f.bnSerial} — {f.bnDate}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="পরের শুক্রবার"
+                disabled={currentFridayIndex >= ALL_FRIDAYS.length - 1}
+                onClick={() => stepFriday(1)}
+                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40 shrink-0"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div className="sm:col-span-2 lg:col-span-5">
@@ -460,8 +504,18 @@ export function CollectionView({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="নাম, কোড বা মোবাইল নম্বর লিখুন..."
-                className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
               />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="অনুসন্ধান মুছুন"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64756a] hover:text-[#14211a]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -493,7 +547,13 @@ export function CollectionView({
           </div>
 
           <p className="text-xs font-semibold text-[#14211a] tabular-nums-bn">
-            এই সপ্তাহে মোট আদায়: <span className="text-[#0e5a36]">{formatBnMoney(summary.totalIn)}</span>
+            আদায়: <span className="text-[#0e5a36]">{formatBnMoney(summary.totalIn)}</span>
+            {summary.totalOut > 0 && (
+              <>
+                {' '}· বিতরণ/উত্তোলন: <span className="text-[#9e2a20]">{formatBnMoney(summary.totalOut)}</span>
+                {' '}· নিট: <span className={summary.net >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}>{formatBnMoney(summary.net)}</span>
+              </>
+            )}
           </p>
         </div>
       </section>
@@ -518,7 +578,7 @@ export function CollectionView({
               const totalToCollectNow = round2(status.weeklyDue + status.suggestedCharge + status.netFine + extraSavings + extraFine);
 
               return (
-                <li key={member.id} className="transition-colors">
+                <li key={member.id} className="cv-auto-row transition-colors">
                   <div className="px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     {/* Left: Checkbox + Member Info */}
                     <div className="flex items-start gap-3 min-w-0 flex-1">

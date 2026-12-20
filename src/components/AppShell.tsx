@@ -58,6 +58,9 @@ export function AppShell({
           <img
             src="/chorki-logo.png"
             alt={config.name}
+            width={40}
+            height={40}
+            decoding="async"
             className="w-10 h-10 rounded-lg object-cover bg-white shrink-0"
           />
           <div className="min-w-0">
@@ -126,6 +129,9 @@ export function AppShell({
             <img
               src="/chorki-logo.png"
               alt={config.name}
+              width={32}
+              height={32}
+              decoding="async"
               className="w-8 h-8 rounded-md object-cover bg-white shrink-0"
             />
             <div className="min-w-0">

@@ -79,6 +79,9 @@ export function SignInView({
             <img
               src="/chorki-logo.png"
               alt="চরকী সঞ্চয় সমিতি লোগো"
+              width={80}
+              height={80}
+              decoding="async"
               className="w-20 h-20 rounded-full object-contain border border-[#dde5df] bg-white p-1"
             />
             <div className="space-y-1">

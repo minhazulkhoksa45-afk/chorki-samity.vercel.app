@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
-  --font-sans: "Noto Sans Bengali", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  --font-display: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+  --font-sans: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
   --color-emerald-brand: #0e5a36;
   --color-emerald-deep: #093d24;
   --color-gold-brand: #a17a0a;
@@ -15,7 +15,7 @@
 @layer base {
   html,
   body {
-    font-family: "Noto Sans Bengali", "Hind Siliguri", system-ui, -apple-system, sans-serif;
+    font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
     background-color: #f4f7f5;
     color: #14211a;
     -webkit-font-smoothing: antialiased;
@@ -23,7 +23,7 @@
   }
 
   h1, h2, h3, h4 {
-    font-family: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+    font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
     text-wrap: balance;
   }
 
@@ -43,6 +43,16 @@
 
 .tabular-nums-bn {
   font-variant-numeric: tabular-nums;
+}
+
+.cv-auto-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 76px;
+}
+
+.cv-auto-table-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 42px;
 }
 
 @media print {

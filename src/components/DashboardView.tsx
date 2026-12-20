@@ -1,98 +1,229 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ClipboardCheck,
   UserPlus,
   FileSpreadsheet,
   Wallet,
-  TrendingUp,
   AlertCircle,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Printer,
+  CalendarDays,
+  BarChart3,
 } from 'lucide-react';
 import { SamityState } from '../domain/types';
 import {
+  ALL_FRIDAYS,
+  computeArrearsWatchlist,
   computeCooperativeSummary,
-  computeMemberWeekStatus,
+  computeMonthlyReport,
+  computeWeeklyReport,
+  csvCell,
   formatBnMoney,
   FRI_BY_ISO,
-  memberDocId,
+  MONTH_LIST,
   toBnDigits,
 } from '../domain/samityMath';
 import { NavTab } from './AppShell';
 
+type ReportTab = 'weekly' | 'monthly' | 'summary';
+
 export function DashboardView({
   state,
   selectedFridayIso,
+  onSelectFriday,
   onNavigate,
   onQuickAddMember,
   onLoadOfficialMembers,
+  onNotify,
 }: {
   state: SamityState;
   selectedFridayIso: string;
+  onSelectFriday: (iso: string) => void;
   onNavigate: (tab: NavTab) => void;
   onQuickAddMember: () => void;
   onLoadOfficialMembers?: () => void;
+  onNotify?: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
+  const [reportTab, setReportTab] = useState<ReportTab>('weekly');
+  const fridayInfo = FRI_BY_ISO[selectedFridayIso] || ALL_FRIDAYS[0];
+  const [selectedMonth, setSelectedMonth] = useState(fridayInfo.monthKey);
+
+  React.useEffect(() => {
+    setSelectedMonth(fridayInfo.monthKey);
+  }, [fridayInfo.monthKey]);
+
   const summary = useMemo(() => computeCooperativeSummary(state), [state]);
-  const fridayInfo = FRI_BY_ISO[selectedFridayIso];
+  const weekly = useMemo(
+    () => computeWeeklyReport(state, fridayInfo.iso, true),
+    [state, fridayInfo.iso]
+  );
+  const monthly = useMemo(
+    () => computeMonthlyReport(state, selectedMonth),
+    [state, selectedMonth]
+  );
+  const watchlist = useMemo(
+    () => computeArrearsWatchlist(state, fridayInfo.iso, 6),
+    [state, fridayInfo.iso]
+  );
 
-  const weekStats = useMemo(() => {
-    const activeMembers = state.members.filter((m) => !m.inactive);
-    let paidCount = 0;
-    let unpaidCount = 0;
-    let collectedSavings = 0;
-    let collectedCharge = 0;
-    let collectedFine = 0;
-    let collectedLoanIn = 0;
-    let totalFineDue = 0;
-    let waivedCount = 0;
+  const fridayIndex = useMemo(
+    () => ALL_FRIDAYS.findIndex((f) => f.iso === fridayInfo.iso),
+    [fridayInfo.iso]
+  );
+  const monthIndex = useMemo(
+    () => MONTH_LIST.findIndex((m) => m.key === selectedMonth),
+    [selectedMonth]
+  );
 
-    for (const m of activeMembers) {
-      const entries = state.entriesByMember[memberDocId(m.id)] || {};
-      const st = computeMemberWeekStatus(m, entries, selectedFridayIso, state.config, selectedFridayIso);
-      if (st.isPaid) {
-        paidCount++;
-        if (st.entry) {
-          collectedSavings += st.entry.savings || 0;
-          collectedCharge += st.entry.charge || 0;
-          collectedFine += st.entry.fine || 0;
-          collectedLoanIn += st.entry.loanIn || 0;
-        }
-      } else {
-        unpaidCount++;
-      }
-      totalFineDue += st.netFine + st.totalPreviousFineDue;
-      const hasAnyWaive =
-        st.fineWaived ||
-        st.waivedAmount > 0 ||
-        st.unpaidPreviousWeeks.some((w) => w.fineWaived || w.waivedAmount > 0);
-      if (hasAnyWaive) waivedCount++;
+  const stepFriday = (delta: number) => {
+    const nextIdx = fridayIndex + delta;
+    if (nextIdx >= 0 && nextIdx < ALL_FRIDAYS.length) {
+      onSelectFriday(ALL_FRIDAYS[nextIdx].iso);
     }
+  };
 
-    return {
-      activeCount: activeMembers.length,
-      inactiveCount: state.members.length - activeMembers.length,
-      paidCount,
-      unpaidCount,
-      collectedSavings,
-      collectedCharge,
-      collectedFine,
-      collectedLoanIn,
-      weekTotalIn: collectedSavings + collectedCharge + collectedFine + collectedLoanIn,
-      totalFineDue,
-      waivedCount,
-    };
-  }, [state, selectedFridayIso]);
+  const stepMonth = (delta: number) => {
+    const nextIdx = monthIndex + delta;
+    if (nextIdx >= 0 && nextIdx < MONTH_LIST.length) {
+      const m = MONTH_LIST[nextIdx];
+      setSelectedMonth(m.key);
+      const firstFri = ALL_FRIDAYS.find((f) => f.monthKey === m.key);
+      if (firstFri) onSelectFriday(firstFri.iso);
+    }
+  };
+
+  const exportMonthlyCsv = () => {
+    const headers = [
+      'সপ্তাহ',
+      'তারিখ',
+      'আদায় সদস্য',
+      'সক্রিয় সদস্য',
+      'আদায় হার (%)',
+      'সঞ্চয় জমা',
+      'উত্তোলন',
+      'নতুন ঋণ',
+      'ঋণ আদায়',
+      'সার্ভিস চার্জ',
+      'জরিমানা আদায়',
+      'জরিমানা মাফ',
+      'নিট প্রবাহ',
+    ];
+    const lines = [headers.map(csvCell).join(',')];
+    for (const w of monthly.weeks) {
+      lines.push(
+        [
+          w.bnSerial,
+          w.bnDate,
+          w.paidCount,
+          w.activeCount,
+          w.collectionPercent,
+          w.savingsIn,
+          w.withdrawOut,
+          w.loanOut,
+          w.loanIn,
+          w.chargeIn,
+          w.fineIn,
+          w.fineWaived,
+          w.netCashFlow,
+        ]
+          .map(csvCell)
+          .join(',')
+      );
+    }
+    lines.push(
+      [
+        'সর্বমোট',
+        monthly.monthLabel,
+        '',
+        monthly.activeCount,
+        monthly.avgCollectionPercent,
+        monthly.savingsIn,
+        monthly.withdrawOut,
+        monthly.loanOut,
+        monthly.loanIn,
+        monthly.chargeIn,
+        monthly.fineIn,
+        monthly.fineWaived,
+        monthly.netCashFlow,
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chorki-monthly-report-${selectedMonth}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify?.(`${monthly.monthLabel} মাসের রিপোর্ট CSV ডাউনলোড হয়েছে।`);
+  };
+
+  const exportWeeklyCsv = () => {
+    const headers = [
+      'সপ্তাহ',
+      'তারিখ',
+      'আদায় সদস্য',
+      'বাকি সদস্য',
+      'সঞ্চয় জমা',
+      'উত্তোলন',
+      'নতুন ঋণ',
+      'ঋণ আদায়',
+      'সার্ভিস চার্জ',
+      'জরিমানা আদায়',
+      'জরিমানা মাফ',
+      'অন্যান্য আয়',
+      'খরচ',
+      'মোট আয়',
+      'মোট ব্যয় ও বিতরণ',
+      'নিট প্রবাহ',
+    ];
+    const lines = [
+      headers.map(csvCell).join(','),
+      [
+        weekly.bnSerial,
+        weekly.bnDate,
+        weekly.paidCount,
+        weekly.unpaidCount,
+        weekly.savingsIn,
+        weekly.withdrawOut,
+        weekly.loanOut,
+        weekly.loanIn,
+        weekly.chargeIn,
+        weekly.fineIn,
+        weekly.fineWaived,
+        weekly.otherIncomeIn,
+        weekly.expenseOut,
+        weekly.totalInflow,
+        weekly.totalOutflow,
+        weekly.netCashFlow,
+      ]
+        .map(csvCell)
+        .join(','),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chorki-weekly-report-${weekly.iso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify?.(`সপ্তাহ #${weekly.bnSerial} রিপোর্ট CSV ডাউনলোড হয়েছে।`);
+  };
 
   const recentLogs = state.auditLogs.slice(0, 6);
 
   return (
     <div className="space-y-6">
-      {/* Page Title */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      {/* Page Title & Quick Actions */}
+      <div className="flex flex-wrap items-end justify-between gap-3 no-print">
         <div>
-          <h2 className="text-2xl font-bold text-[#14211a]">ড্যাশবোর্ড</h2>
-          <p className="text-sm text-[#4a5d52] mt-0.5">
-            {fridayInfo ? `নির্বাচিত সপ্তাহ: #${fridayInfo.bnSerial} (${fridayInfo.bnDate})` : ''} · প্রতি শেয়ার {formatBnMoney(state.config.sharePrice)} · জরিমানা {formatBnMoney(state.config.finePerWeek)}/সপ্তাহ
+          <h2 className="text-2xl font-bold text-[#14211a]">ড্যাশবোর্ড ও রিপোর্ট</h2>
+          <p className="text-sm text-[#4a5d52] mt-0.5 tabular-nums-bn">
+            প্রতি শেয়ার {formatBnMoney(state.config.sharePrice)} · জরিমানা {formatBnMoney(state.config.finePerWeek)}/সপ্তাহ · মোট {toBnDigits(summary.totalShares)}টি শেয়ার
           </p>
         </div>
 
@@ -116,8 +247,27 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Empty State One-Click Official Roster Loader */}
+      {state.members.length === 0 && (
+        <div className="p-4 rounded-xl bg-[#fcf5e0] border border-[#e6d194] text-[#5c4503] text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <span>এখনো কোনো সদস্য যুক্ত নেই। এক ক্লিকেই ২০/১১/২০২৬ থেকে শুরু হওয়া ১০২ জন সদস্য ও তাদের শেয়ার এবং খতিয়ান পৃষ্ঠা নম্বর লোড করুন।</span>
+          </div>
+          {onLoadOfficialMembers && (
+            <button
+              type="button"
+              onClick={onLoadOfficialMembers}
+              className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] transition-colors whitespace-nowrap shrink-0"
+            >
+              ১০২ জন সদস্য লোড করুন
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Primary Cash in Hand Banner */}
-      <section className="bg-[#093d24] text-white rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+      <section className="bg-[#093d24] text-white rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5 no-print">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-[#cfe0d6] text-sm font-medium">
             <Wallet className="w-4 h-4" />
@@ -127,138 +277,445 @@ export function DashboardView({
             {formatBnMoney(summary.cashInHand)}
           </p>
           <p className="text-xs text-[#cfe0d6] tabular-nums-bn">
-            শেয়ার মূলধন {formatBnMoney(summary.shareCapital)} ({toBnDigits(summary.totalShares)}টি শেয়ার) · অন্যান্য আয় {formatBnMoney(summary.otherIncomeIn)} · মোট খরচ {formatBnMoney(summary.expenseOut)}
+            শেয়ার মূলধন {formatBnMoney(summary.shareCapital)} · নিট সঞ্চয় {formatBnMoney(summary.netSavings)} · চলমান ঋণ {formatBnMoney(summary.loanBalance)}
           </p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 lg:gap-7 border-t lg:border-t-0 lg:border-l border-white/15 pt-4 lg:pt-0 lg:pl-7">
           <div>
             <p className="text-xs text-[#cfe0d6]">সক্রিয় সদস্য</p>
-            <p className="text-2xl font-bold tabular-nums-bn mt-0.5">{toBnDigits(weekStats.activeCount)} জন</p>
-            <p className="text-[11px] text-[#b4ccbe] mt-0.5">নিষ্ক্রিয় {toBnDigits(weekStats.inactiveCount)} জন</p>
+            <p className="text-2xl font-bold tabular-nums-bn mt-0.5">{toBnDigits(weekly.activeCount)} জন</p>
+            <p className="text-[11px] text-[#b4ccbe] mt-0.5">নিষ্ক্রিয় {toBnDigits(Math.max(0, state.members.length - weekly.activeCount))} জন</p>
           </div>
           <div>
             <p className="text-xs text-[#cfe0d6]">এই শুক্রবার আদায়</p>
-            <p className="text-2xl font-bold tabular-nums-bn mt-0.5">{toBnDigits(weekStats.paidCount)} / {toBnDigits(weekStats.activeCount)}</p>
-            <p className="text-[11px] text-[#b4ccbe] mt-0.5">বাকি {toBnDigits(weekStats.unpaidCount)} জন</p>
+            <p className="text-2xl font-bold tabular-nums-bn mt-0.5">{toBnDigits(weekly.paidCount)} / {toBnDigits(weekly.activeCount)}</p>
+            <p className="text-[11px] text-[#b4ccbe] mt-0.5">হার {toBnDigits(weekly.collectionPercent)}% · বাকি {toBnDigits(weekly.unpaidCount)} জন</p>
           </div>
           <div className="col-span-2 sm:col-span-1">
-            <p className="text-xs text-[#cfe0d6]">চলমান বকেয়া জরিমানা</p>
-            <p className="text-2xl font-bold tabular-nums-bn text-[#f7da7c] mt-0.5">{formatBnMoney(weekStats.totalFineDue)}</p>
-            <p className="text-[11px] text-[#b4ccbe] mt-0.5">আংশিক/পূর্ণ মাফ {toBnDigits(weekStats.waivedCount)} জন</p>
+            <p className="text-xs text-[#cfe0d6]">বকেয়া জরিমানা</p>
+            <p className="text-2xl font-bold tabular-nums-bn text-[#f7da7c] mt-0.5">{formatBnMoney(weekly.totalFineDue)}</p>
+            <p className="text-[11px] text-[#b4ccbe] mt-0.5">মাফ {toBnDigits(weekly.waivedMembersCount)} জন</p>
           </div>
         </div>
       </section>
 
-      {/* 4 Flat KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#dde5df] rounded-xl p-5">
-          <p className="text-xs font-medium text-[#54665c]">নিট সঞ্চয় জমা</p>
-          <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">
-            {formatBnMoney(summary.netSavings)}
-          </p>
-          <p className="text-xs text-[#54665c] mt-1.5 tabular-nums-bn">
-            মোট জমা {formatBnMoney(summary.savingsIn)} · উত্তোলন {formatBnMoney(summary.withdrawOut)}
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#dde5df] rounded-xl p-5">
-          <p className="text-xs font-medium text-[#54665c]">মাঠে চলমান ঋণ</p>
-          <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">
-            {formatBnMoney(summary.loanBalance)}
-          </p>
-          <p className="text-xs text-[#54665c] mt-1.5 tabular-nums-bn">
-            বিতরণ {formatBnMoney(summary.loanOut)} · ফেরত {formatBnMoney(summary.loanIn)}
+      {/* ==================== WEEKLY / MONTHLY / SUMMARY REPORT CENTER ==================== */}
+      <section className="bg-white border border-[#dde5df] rounded-2xl overflow-hidden">
+        {/* Printable Header */}
+        <div className="hidden print-only text-center p-4 border-b border-[#dde5df]">
+          <h1 className="text-xl font-bold">{state.config.name}</h1>
+          <p className="text-sm">{state.config.address} · স্থাপিত {state.config.established}</p>
+          <p className="text-sm font-semibold mt-1">
+            {reportTab === 'weekly'
+              ? `সাপ্তাহিক রিপোর্ট — সপ্তাহ #${weekly.bnSerial} (${weekly.bnDate})`
+              : reportTab === 'monthly'
+                ? `মাসিক রিপোর্ট — ${monthly.monthLabel}`
+                : 'সমিতির সর্বমোট আর্থিক সারসংক্ষেপ'}
           </p>
         </div>
 
-        <div className="bg-white border border-[#dde5df] rounded-xl p-5">
-          <p className="text-xs font-medium text-[#54665c]">মোট সার্ভিস চার্জ ও জরিমানা আদায়</p>
-          <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">
-            {formatBnMoney(summary.chargeIn + summary.fineIn)}
-          </p>
-          <p className="text-xs text-[#54665c] mt-1.5 tabular-nums-bn">
-            চার্জ {formatBnMoney(summary.chargeIn)} · জরিমানা {formatBnMoney(summary.fineIn)}
-          </p>
-        </div>
-
-        <div className="bg-white border border-[#dde5df] rounded-xl p-5">
-          <p className="text-xs font-medium text-[#54665c]">নির্বাচিত শুক্রবারের মোট আয়</p>
-          <p className="text-2xl font-bold text-[#0e5a36] tabular-nums-bn mt-1.5">
-            {formatBnMoney(weekStats.weekTotalIn)}
-          </p>
-          <p className="text-xs text-[#54665c] mt-1.5 tabular-nums-bn">
-            সঞ্চয় {formatBnMoney(weekStats.collectedSavings)} · ঋণ আদায় {formatBnMoney(weekStats.collectedLoanIn)}
-          </p>
-        </div>
-      </section>
-
-      {/* Two-column lower section */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Selected Week Action Panel */}
-        <section className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-[#14211a]">কাজ শুরু করুন</h3>
-              <TrendingUp className="w-4 h-4 text-[#0e5a36]" />
-            </div>
-            <p className="text-sm text-[#4a5d52] leading-relaxed">
-              প্রতিটি সদস্যের সাপ্তাহিক আদায় আলাদাভাবে টিক দিন। কোনো সপ্তাহের জরিমানা মাফ করতে হলে সেই সদস্যের বকেয়া তালিকা খুলে কেবল নির্দিষ্ট সপ্তাহটিতে ক্লিক করুন।
-            </p>
-            <div className="divide-y divide-[#ebf0ec] border-t border-b border-[#ebf0ec]">
-              <button
-                type="button"
-                onClick={() => onNavigate('collection')}
-                className="w-full py-3 flex items-center justify-between text-sm font-semibold text-[#14211a] hover:text-[#0e5a36] transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <ClipboardCheck className="w-4 h-4 text-[#0e5a36]" />
-                  সাপ্তাহিক আদায় ও জরিমানা মাফ
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#788a80]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('members')}
-                className="w-full py-3 flex items-center justify-between text-sm font-semibold text-[#14211a] hover:text-[#0e5a36] transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <UserPlus className="w-4 h-4 text-[#0e5a36]" />
-                  সদস্য যোগ, বাতিল ও শেয়ার পরিবর্তন
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#788a80]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('khotiyan')}
-                className="w-full py-3 flex items-center justify-between text-sm font-semibold text-[#14211a] hover:text-[#0e5a36] transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <FileSpreadsheet className="w-4 h-4 text-[#0e5a36]" />
-                  পূর্ণ খতিয়ান ও প্রিন্ট কপি
-                </span>
-                <ArrowRight className="w-4 h-4 text-[#788a80]" />
-              </button>
-            </div>
+        {/* Report Toolbar */}
+        <div className="px-5 py-4 border-b border-[#ebf0ec] flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1 bg-[#eef3ef] p-1 rounded-xl w-full sm:w-fit">
+            <button
+              type="button"
+              onClick={() => setReportTab('weekly')}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                reportTab === 'weekly' ? 'bg-white text-[#093d24]' : 'text-[#4a5d52] hover:text-[#14211a]'
+              }`}
+            >
+              <CalendarDays className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">সাপ্তাহিক</span>
+              <span className="hidden sm:inline">সাপ্তাহিক রিপোর্ট</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportTab('monthly')}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                reportTab === 'monthly' ? 'bg-white text-[#093d24]' : 'text-[#4a5d52] hover:text-[#14211a]'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span className="sm:hidden">মাসিক</span>
+              <span className="hidden sm:inline">মাসিক রিপোর্ট</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportTab('summary')}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                reportTab === 'summary' ? 'bg-white text-[#093d24]' : 'text-[#4a5d52] hover:text-[#14211a]'
+              }`}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              <span>সর্বমোট</span>
+            </button>
           </div>
 
-          {state.members.length === 0 && (
-            <div className="p-3.5 rounded-lg bg-[#fcf5e0] border border-[#e6d194] text-[#5c4503] text-xs space-y-2.5">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>এখনো কোনো সদস্য যুক্ত করা হয়নি। আপনি এক ক্লিকেই ২০/১১/২০২৬ থেকে শুরু হওয়া ১০২ জন সদস্য ও তাদের শেয়ার এবং খতিয়ান পৃষ্ঠা নম্বর লোড করতে পারেন।</span>
-              </div>
-              {onLoadOfficialMembers && (
+          {/* Date/Month Picker + Export */}
+          <div className="flex flex-wrap items-center gap-2">
+            {reportTab === 'weekly' && (
+              <>
+                <div className="inline-flex items-center border border-[#c8d4cc] rounded-lg bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="আগের শুক্রবার"
+                    disabled={fridayIndex <= 0}
+                    onClick={() => stepFriday(-1)}
+                    className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <select
+                    aria-label="রিপোর্টের শুক্রবার নির্বাচন"
+                    value={fridayInfo.iso}
+                    onChange={(e) => onSelectFriday(e.target.value)}
+                    className="h-9 px-2.5 text-xs sm:text-sm bg-white border-x border-[#e3eae5] focus:outline-none"
+                  >
+                    {ALL_FRIDAYS.map((f) => (
+                      <option key={f.iso} value={f.iso}>
+                        সপ্তাহ #{f.bnSerial} — {f.bnDate}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="পরের শুক্রবার"
+                    disabled={fridayIndex >= ALL_FRIDAYS.length - 1}
+                    onClick={() => stepFriday(1)}
+                    className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={onLoadOfficialMembers}
-                  className="px-3.5 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] transition-colors whitespace-nowrap"
+                  onClick={exportWeeklyCsv}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold hover:bg-[#f4f7f5] whitespace-nowrap"
                 >
-                  ১০২ জন সদস্যের তালিকা লোড করুন (২০/১১/২০২৬)
+                  <Download className="w-3.5 h-3.5 text-[#0e5a36]" />
+                  <span>CSV</span>
                 </button>
-              )}
+              </>
+            )}
+
+            {reportTab === 'monthly' && (
+              <>
+                <div className="inline-flex items-center border border-[#c8d4cc] rounded-lg bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="আগের মাস"
+                    disabled={monthIndex <= 0}
+                    onClick={() => stepMonth(-1)}
+                    className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <select
+                    aria-label="রিপোর্টের মাস নির্বাচন"
+                    value={selectedMonth}
+                    onChange={(e) => {
+                      setSelectedMonth(e.target.value);
+                      const first = ALL_FRIDAYS.find((f) => f.monthKey === e.target.value);
+                      if (first) onSelectFriday(first.iso);
+                    }}
+                    className="h-9 px-2.5 text-xs sm:text-sm bg-white border-x border-[#e3eae5] focus:outline-none"
+                  >
+                    {MONTH_LIST.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="পরের মাস"
+                    disabled={monthIndex >= MONTH_LIST.length - 1}
+                    onClick={() => stepMonth(1)}
+                    className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportMonthlyCsv}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold hover:bg-[#f4f7f5] whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#0e5a36]" />
+                  <span>CSV</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>প্রিন্ট</span>
+            </button>
+          </div>
+        </div>
+
+        {/* WEEKLY REPORT BODY */}
+        {reportTab === 'weekly' && (
+          <div className="p-5 space-y-5">
+            {/* Progress Strip */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="font-bold text-[#14211a]">
+                  সপ্তাহ #{weekly.bnSerial} ({weekly.bnDate}) — আদায় অগ্রগতি
+                </span>
+                <span className="font-semibold text-[#0e5a36] tabular-nums-bn">
+                  {toBnDigits(weekly.paidCount)} / {toBnDigits(weekly.activeCount)} জন ({toBnDigits(weekly.collectionPercent)}%)
+                </span>
+              </div>
+              <div className="w-full h-2.5 bg-[#e6ece8] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#0e5a36] transition-all duration-300"
+                  style={{ width: `${Math.min(100, weekly.collectionPercent)}%` }}
+                />
+              </div>
+              <p className="text-xs text-[#54665c] tabular-nums-bn">
+                প্রত্যাশিত সঞ্চয় {formatBnMoney(weekly.expectedSavings)} · আদায় হয়েছে {formatBnMoney(weekly.savingsIn)} · বাকি {toBnDigits(weekly.unpaidCount)} জন
+              </p>
             </div>
+
+            {/* Inflow / Outflow / Net Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-[#f4faf6] border border-[#c9e3d3] rounded-xl p-4 space-y-2">
+                <p className="text-xs font-semibold text-[#0e5a36]">মোট আয় (জমা)</p>
+                <p className="text-2xl font-bold text-[#093d24] tabular-nums-bn">{formatBnMoney(weekly.totalInflow)}</p>
+                <div className="text-xs text-[#35483d] space-y-1 pt-2 border-t border-[#d8ebdf] tabular-nums-bn">
+                  <div className="flex justify-between"><span>সঞ্চয় জমা</span><span className="font-semibold">{formatBnMoney(weekly.savingsIn)}</span></div>
+                  <div className="flex justify-between"><span>ঋণ আদায়</span><span className="font-semibold">{formatBnMoney(weekly.loanIn)}</span></div>
+                  <div className="flex justify-between"><span>সার্ভিস চার্জ</span><span className="font-semibold">{formatBnMoney(weekly.chargeIn)}</span></div>
+                  <div className="flex justify-between"><span>জরিমানা আদায়</span><span className="font-semibold">{formatBnMoney(weekly.fineIn)}</span></div>
+                  <div className="flex justify-between"><span>অন্যান্য আয়</span><span className="font-semibold">{formatBnMoney(weekly.otherIncomeIn)}</span></div>
+                </div>
+              </div>
+
+              <div className="bg-[#fdf6f5] border border-[#f0d1cd] rounded-xl p-4 space-y-2">
+                <p className="text-xs font-semibold text-[#9e2a20]">মোট ব্যয় ও ঋণ বিতরণ</p>
+                <p className="text-2xl font-bold text-[#7a1e16] tabular-nums-bn">{formatBnMoney(weekly.totalOutflow)}</p>
+                <div className="text-xs text-[#4a3533] space-y-1 pt-2 border-t border-[#f3ddd9] tabular-nums-bn">
+                  <div className="flex justify-between"><span>নতুন ঋণ প্রদান</span><span className="font-semibold">{formatBnMoney(weekly.loanOut)}</span></div>
+                  <div className="flex justify-between"><span>সঞ্চয় উত্তোলন</span><span className="font-semibold">{formatBnMoney(weekly.withdrawOut)}</span></div>
+                  <div className="flex justify-between"><span>অন্যান্য খরচ</span><span className="font-semibold">{formatBnMoney(weekly.expenseOut)}</span></div>
+                  <div className="flex justify-between text-[#8a6706] pt-1"><span>জরিমানা মাফ (হিসাববহির্ভূত)</span><span className="font-semibold">{formatBnMoney(weekly.fineWaived)}</span></div>
+                </div>
+              </div>
+
+              <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#4a5d52]">নিট সাপ্তাহিক ক্যাশ প্রবাহ</p>
+                  <p className={`text-3xl font-bold tabular-nums-bn ${weekly.netCashFlow >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
+                    {formatBnMoney(weekly.netCashFlow)}
+                  </p>
+                  <p className="text-xs text-[#54665c]">
+                    {weekly.netCashFlow >= 0
+                      ? 'এই সপ্তাহে ক্যাশে টাকা বৃদ্ধি পেয়েছে।'
+                      : 'ঋণ বিতরণ বা উত্তোলনের কারণে এই সপ্তাহে ক্যাশ থেকে টাকা বেশি বের হয়েছে।'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('collection')}
+                  className="w-full inline-flex items-center justify-center gap-2 h-10 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] transition-colors no-print"
+                >
+                  <span>এই সপ্তাহের আদায় ও এন্ট্রি খুলুন</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MONTHLY REPORT BODY */}
+        {reportTab === 'monthly' && (
+          <div className="p-5 space-y-5">
+            {/* Monthly Headline KPIs */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-[#f4faf6] border border-[#c9e3d3] rounded-xl p-4">
+                <p className="text-xs font-medium text-[#0e5a36]">মাসের মোট আয়</p>
+                <p className="text-xl sm:text-2xl font-bold text-[#093d24] tabular-nums-bn mt-1">{formatBnMoney(monthly.totalInflow)}</p>
+                <p className="text-[11px] text-[#4a5d52] mt-1 tabular-nums-bn">সঞ্চয় {formatBnMoney(monthly.savingsIn)} · ঋণ আদায় {formatBnMoney(monthly.loanIn)}</p>
+              </div>
+              <div className="bg-[#fdf6f5] border border-[#f0d1cd] rounded-xl p-4">
+                <p className="text-xs font-medium text-[#9e2a20]">মাসের মোট ব্যয়/বিতরণ</p>
+                <p className="text-xl sm:text-2xl font-bold text-[#7a1e16] tabular-nums-bn mt-1">{formatBnMoney(monthly.totalOutflow)}</p>
+                <p className="text-[11px] text-[#5c4240] mt-1 tabular-nums-bn">ঋণ {formatBnMoney(monthly.loanOut)} · খরচ {formatBnMoney(monthly.expenseOut)}</p>
+              </div>
+              <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4">
+                <p className="text-xs font-medium text-[#4a5d52]">মাসিক নিট তহবিল প্রবাহ</p>
+                <p className={`text-xl sm:text-2xl font-bold tabular-nums-bn mt-1 ${monthly.netCashFlow >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
+                  {formatBnMoney(monthly.netCashFlow)}
+                </p>
+                <p className="text-[11px] text-[#54665c] mt-1 tabular-nums-bn">চার্জ+জরিমানা {formatBnMoney(monthly.chargeIn + monthly.fineIn)}</p>
+              </div>
+              <div className="bg-[#fcf5e0] border border-[#e6d194] rounded-xl p-4">
+                <p className="text-xs font-medium text-[#5c4503]">গড় আদায় হার ও মাফ</p>
+                <p className="text-xl sm:text-2xl font-bold text-[#5c4503] tabular-nums-bn mt-1">{toBnDigits(monthly.avgCollectionPercent)}%</p>
+                <p className="text-[11px] text-[#6e5614] mt-1 tabular-nums-bn">জরিমানা মাফ {formatBnMoney(monthly.fineWaived)}</p>
+              </div>
+            </div>
+
+            {/* Week-by-Week Breakdown Table */}
+            <div className="overflow-x-auto border border-[#dde5df] rounded-xl">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="bg-[#f4f7f5] text-[#35483d] text-xs border-b border-[#dde5df]">
+                    <th className="py-2.5 px-3 text-left whitespace-nowrap">শুক্রবার</th>
+                    <th className="py-2.5 px-3 text-center whitespace-nowrap">আদায়</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">সঞ্চয়</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">উত্তোলন</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">নতুন ঋণ</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">ঋণ আদায়</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">চার্জ+জরিমানা</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">নিট</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ebf0ec]">
+                  {monthly.weeks.map((w) => (
+                    <tr
+                      key={w.iso}
+                      onClick={() => {
+                        onSelectFriday(w.iso);
+                        onNavigate('collection');
+                      }}
+                      className="hover:bg-[#eef7f1] cursor-pointer transition-colors"
+                    >
+                      <td className="py-2.5 px-3 font-semibold text-[#0e5a36] whitespace-nowrap tabular-nums-bn">
+                        #{w.bnSerial} · {w.bnDate}
+                      </td>
+                      <td className="py-2.5 px-3 text-center tabular-nums-bn whitespace-nowrap">
+                        {toBnDigits(w.paidCount)}/{toBnDigits(w.activeCount)} ({toBnDigits(w.collectionPercent)}%)
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums-bn">{formatBnMoney(w.savingsIn)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums-bn">{w.withdrawOut > 0 ? formatBnMoney(w.withdrawOut) : '—'}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums-bn">{w.loanOut > 0 ? formatBnMoney(w.loanOut) : '—'}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums-bn">{w.loanIn > 0 ? formatBnMoney(w.loanIn) : '—'}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums-bn">{formatBnMoney(w.chargeIn + w.fineIn)}</td>
+                      <td className={`py-2.5 px-3 text-right tabular-nums-bn font-semibold ${w.netCashFlow >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
+                        {formatBnMoney(w.netCashFlow)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#f4f7f5] border-t-2 border-[#c8d4cc] font-bold text-[#14211a] tabular-nums-bn">
+                    <td className="py-3 px-3 whitespace-nowrap">সর্বমোট ({monthly.monthLabel})</td>
+                    <td className="py-3 px-3 text-center">গড় {toBnDigits(monthly.avgCollectionPercent)}%</td>
+                    <td className="py-3 px-3 text-right">{formatBnMoney(monthly.savingsIn)}</td>
+                    <td className="py-3 px-3 text-right">{formatBnMoney(monthly.withdrawOut)}</td>
+                    <td className="py-3 px-3 text-right">{formatBnMoney(monthly.loanOut)}</td>
+                    <td className="py-3 px-3 text-right">{formatBnMoney(monthly.loanIn)}</td>
+                    <td className="py-3 px-3 text-right">{formatBnMoney(monthly.chargeIn + monthly.fineIn)}</td>
+                    <td className={`py-3 px-3 text-right ${monthly.netCashFlow >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
+                      {formatBnMoney(monthly.netCashFlow)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <p className="text-xs text-[#5d7065] tabular-nums-bn no-print">
+              * মাসের অন্যান্য আয় ({formatBnMoney(monthly.otherIncomeIn)}) ও অন্যান্য খরচ ({formatBnMoney(monthly.expenseOut)}) ওপরের মোট হিসাবের সাথে যুক্ত আছে। যেকোনো শুক্রবারের সারিতে ক্লিক করলে ওই দিনের আদায় পেজ খুলবে।
+            </p>
+          </div>
+        )}
+
+        {/* ALL-TIME SUMMARY BODY */}
+        {reportTab === 'summary' && (
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4">
+              <p className="text-xs font-medium text-[#54665c]">নিট সঞ্চয় জমা</p>
+              <p className="text-2xl font-bold text-[#0e5a36] tabular-nums-bn mt-1.5">{formatBnMoney(summary.netSavings)}</p>
+              <p className="text-xs text-[#54665c] mt-1 tabular-nums-bn">জমা {formatBnMoney(summary.savingsIn)} · উত্তোলন {formatBnMoney(summary.withdrawOut)}</p>
+            </div>
+            <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4">
+              <p className="text-xs font-medium text-[#54665c]">মাঠে চলমান ঋণ</p>
+              <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">{formatBnMoney(summary.loanBalance)}</p>
+              <p className="text-xs text-[#54665c] mt-1 tabular-nums-bn">বিতরণ {formatBnMoney(summary.loanOut)} · ফেরত {formatBnMoney(summary.loanIn)}</p>
+            </div>
+            <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4">
+              <p className="text-xs font-medium text-[#54665c]">সার্ভিস চার্জ ও জরিমানা</p>
+              <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">{formatBnMoney(summary.chargeIn + summary.fineIn)}</p>
+              <p className="text-xs text-[#54665c] mt-1 tabular-nums-bn">চার্জ {formatBnMoney(summary.chargeIn)} · জরিমানা {formatBnMoney(summary.fineIn)}</p>
+            </div>
+            <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-xl p-4">
+              <p className="text-xs font-medium text-[#54665c]">অন্যান্য আয় ও খরচ</p>
+              <p className="text-2xl font-bold text-[#14211a] tabular-nums-bn mt-1.5">{formatBnMoney(summary.otherIncomeIn - summary.expenseOut)}</p>
+              <p className="text-xs text-[#54665c] mt-1 tabular-nums-bn">আয় {formatBnMoney(summary.otherIncomeIn)} · খরচ {formatBnMoney(summary.expenseOut)}</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Lower Action Grid: Arrears Watchlist + Quick Links + Recent Logs */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 no-print">
+        {/* Arrears Watchlist */}
+        <section className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-[#14211a]">মনোযোগ দরকার (বকেয়া তালিকা)</h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('collection')}
+              className="text-xs font-semibold text-[#0e5a36] hover:underline whitespace-nowrap"
+            >
+              সব দেখুন
+            </button>
+          </div>
+
+          {watchlist.length === 0 ? (
+            <div className="py-6 text-center text-sm text-[#4a5d52]">
+              এই শুক্রবার পর্যন্ত কারো পূর্বের বকেয়া নেই।
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#ebf0ec]">
+              {watchlist.map((item) => (
+                <li key={item.member.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#14211a] truncate">
+                      <span className="text-[#0e5a36] tabular-nums-bn mr-1">#{toBnDigits(item.member.code)}</span>
+                      {item.member.name}
+                    </p>
+                    <p className="text-xs text-[#9e2a20] tabular-nums-bn">
+                      {toBnDigits(item.missedWeeks)} সপ্তাহ বাকি · সঞ্চয় {formatBnMoney(item.savingsDue)} · জরিমানা {formatBnMoney(item.fineDue)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('collection')}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-[#f4f7f5] hover:bg-[#e5ede7] text-xs font-semibold text-[#093d24] shrink-0 whitespace-nowrap"
+                  >
+                    আদায়
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
+
+          <div className="pt-2 border-t border-[#ebf0ec] grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('members')}
+              className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] text-xs font-semibold text-[#14211a]"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#0e5a36]" />
+              <span>সদস্য ও পাসবই</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('khotiyan')}
+              className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] text-xs font-semibold text-[#14211a]"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#0e5a36]" />
+              <span>পূর্ণ খতিয়ান</span>
+            </button>
+          </div>
         </section>
 
         {/* Recent Activity Log */}
@@ -281,7 +738,7 @@ export function DashboardView({
           ) : (
             <ul className="divide-y divide-[#ebf0ec]">
               {recentLogs.map((log) => (
-                <li key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <li key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#14211a] truncate">
                       {log.action}

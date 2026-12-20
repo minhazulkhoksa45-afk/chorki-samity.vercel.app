@@ -215,7 +215,7 @@ export function KhotiyanView({
             </thead>
             <tbody className="divide-y divide-[#ebf0ec]">
               {reportRows.map((r) => (
-                <tr key={r.member.id} className="hover:bg-[#f9fbfa]">
+                <tr key={r.member.id} className="cv-auto-table-row hover:bg-[#f9fbfa]">
                   <td className="py-2.5 px-2.5 tabular-nums-bn font-semibold text-[#0e5a36]">
                     {toBnDigits(r.member.code)}
                   </td>
@@ -254,7 +254,7 @@ export function KhotiyanView({
             </tbody>
             <tfoot>
               <tr className="bg-[#f4f7f5] font-bold text-[#14211a] border-t-2 border-[#c8d4cc] tabular-nums-bn">
-                <td colSpan={2} className="py-3 px-2.5">সর্বমোট ({toBnDigits(reportRows.length)} জন)</td>
+                <td colSpan={3} className="py-3 px-2.5">সর্বমোট ({toBnDigits(reportRows.length)} জন)</td>
                 <td className="py-3 px-2.5 text-center">{toBnDigits(totals.shares)}</td>
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.weekSavings)}</td>
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.savingsTill)}</td>
