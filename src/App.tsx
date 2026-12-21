@@ -23,12 +23,14 @@ import {
   memberDocId,
   normalizeLoginIdentifier,
   parseLegacyBackupJson,
+  PHONE_AUTH_DOMAIN,
   toBnDigits,
 } from './domain/samityMath';
 import { auth, clearDriveAccessToken, googleProvider } from './firebase/config';
 import {
   addAuditLogDoc,
   batchSaveWeeklyEntries,
+  bulkAddMembersToFirestore,
   createLocalId,
   deleteCashEntryDoc,
   deleteMemberDoc,
@@ -146,6 +148,8 @@ function ChorkiApp() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [dataLoaded, setDataLoaded] = useState(false);
   const [access, setAccess] = useState<ResolvedUserAccess | null>(null);
 
   const [isDemoMode, setIsDemoMode] = useState(() => {
@@ -179,6 +183,8 @@ function ChorkiApp() {
   const notify = useCallback((message: string, type: ToastType = 'ok') => {
     setToast({ id: Date.now() + Math.random(), message, type });
   }, []);
+
+  const dismissToast = useCallback(() => setToast(null), []);
 
   const [demoSeedReady, setDemoSeedReady] = useState(() => {
     if (!isDemoMode) return true;
@@ -223,12 +229,15 @@ function ChorkiApp() {
         clearDriveAccessToken();
         setAccess(null);
         setPortalData(null);
+        setLoadError(null);
+        setDataLoaded(false);
         setAuthReady(true);
         return;
       }
 
       setAuthBusy(true);
       setAuthError(null);
+      setLoadError(null);
       try {
         const resolved = await resolveUserAccess(user);
         setAccess(resolved);
@@ -238,6 +247,7 @@ function ChorkiApp() {
           const cached = await loadStaffSamityStateFromCache();
           if (cached) {
             setSamityState(cached);
+            setDataLoaded(true);
             setSelectedFridayIso(
               latestFridayIso(cached.config.startIso > latestFridayIso() ? cached.config.startIso : undefined)
             );
@@ -246,6 +256,8 @@ function ChorkiApp() {
           }
           const loaded = await loadStaffSamityState();
           setSamityState(loaded);
+          setDataLoaded(true);
+          setLoadError(null);
           setSelectedFridayIso(
             latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined)
           );
@@ -254,14 +266,21 @@ function ChorkiApp() {
           const cachedPortal = await loadMemberPortalDataFromCache(resolved.memberId);
           if (cachedPortal) {
             setPortalData(cachedPortal);
+            setDataLoaded(true);
             setAuthReady(true);
             setAuthBusy(false);
           }
           const pData = await loadMemberPortalData(resolved.memberId);
           setPortalData(pData);
+          setDataLoaded(true);
+          setLoadError(null);
+        } else {
+          setDataLoaded(false);
         }
       } catch (err) {
-        setAuthError(parseFriendlyError(err));
+        const msg = parseFriendlyError(err);
+        setLoadError(msg);
+        setAuthError(msg);
       } finally {
         setAuthBusy(false);
         setAuthReady(true);
@@ -333,11 +352,42 @@ function ChorkiApp() {
     }
   };
 
+  const handleSubmitAccessRequest = async (requestedName?: string) => {
+    const user = auth.currentUser;
+    if (!user || !user.email) {
+      setAuthError('অনুগ্রহ করে পুনরায় লগইন করুন।');
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const cleanName = (requestedName ?? user.displayName ?? '').trim();
+      if (!cleanName) {
+        throw new Error('অনুগ্রহ করে আপনার পূর্ণ নাম লিখুন।');
+      }
+      const lowerEmail = user.email.toLowerCase();
+      const phonePrefix = 'phone.';
+      const phoneSuffix = `@${PHONE_AUTH_DOMAIN}`;
+      const normalized =
+        lowerEmail.startsWith(phonePrefix) && lowerEmail.endsWith(phoneSuffix)
+          ? normalizeLoginIdentifier(lowerEmail.slice(phonePrefix.length, -phoneSuffix.length))
+          : normalizeLoginIdentifier(lowerEmail);
+      await submitAccessRequest(user, normalized, cleanName);
+      setAuthNotice('আপনার অনুমোদনের অনুরোধ অ্যাডমিনের কাছে পাঠানো হয়েছে। অনুমোদন হলে পুনরায় যাচাই করুন বাটনে চাপ দিন।');
+    } catch (err) {
+      setAuthError(parseFriendlyError(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleRefreshAccess = async () => {
     const user = auth.currentUser;
     if (!user) return;
     setAuthBusy(true);
     setAuthError(null);
+    setLoadError(null);
     try {
       const resolved = await resolveUserAccess(user);
       setAccess(resolved);
@@ -345,16 +395,22 @@ function ChorkiApp() {
         setIsDemoMode(false);
         const loaded = await loadStaffSamityState();
         setSamityState(loaded);
+        setDataLoaded(true);
+        setLoadError(null);
         setSelectedFridayIso(latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined));
       } else if (resolved.role === 'member' && resolved.memberId) {
         setIsDemoMode(false);
         const pData = await loadMemberPortalData(resolved.memberId);
         setPortalData(pData);
+        setDataLoaded(true);
+        setLoadError(null);
       } else {
         setAuthError('আপনার অনুরোধটি এখনো অনুমোদন করা হয়নি। অ্যাডমিন অনুমোদন করার পর আবার চেষ্টা করুন।');
       }
     } catch (err) {
-      setAuthError(parseFriendlyError(err));
+      const msg = parseFriendlyError(err);
+      setLoadError(msg);
+      setAuthError(msg);
     } finally {
       setAuthBusy(false);
     }
@@ -372,6 +428,8 @@ function ChorkiApp() {
       clearDriveAccessToken();
       setAccess(null);
       setPortalData(null);
+      setLoadError(null);
+      setDataLoaded(false);
       setAuthError(null);
       setAuthNotice(null);
       setActiveTab('dashboard');
@@ -422,7 +480,7 @@ function ChorkiApp() {
     entry: WeeklyEntryRecord,
     auditAction: string,
     auditDetail: string
-  ) => {
+  ): Promise<boolean> => {
     const mid = memberDocId(member.id);
     const shouldDelete = isWeeklyEntryEmpty(entry);
     const previousEntry = samityState.entriesByMember[mid]?.[entry.iso];
@@ -463,21 +521,22 @@ function ChorkiApp() {
           };
         });
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
 
     logAuditInBackground(auditAction, auditDetail);
+    return true;
   };
 
-  const handleDeleteEntry = async (member: MemberRecord, iso: string) => {
+  const handleDeleteEntry = async (member: MemberRecord, iso: string): Promise<boolean> => {
     const mid = memberDocId(member.id);
     if (!isDemoMode) {
       try {
         await deleteWeeklyEntryDoc(member.id, iso);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => {
@@ -493,13 +552,14 @@ function ChorkiApp() {
     });
     logAuditInBackground('এন্ট্রি মুছা হয়েছে', `${member.name} — ${iso}`);
     notify('এন্ট্রি মুছে ফেলা হয়েছে।');
+    return true;
   };
 
   const handleBatchSaveEntries = async (
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[],
     auditAction: string,
     auditDetail: string
-  ) => {
+  ): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await batchSaveWeeklyEntries(
@@ -507,7 +567,7 @@ function ChorkiApp() {
         );
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
 
@@ -523,6 +583,7 @@ function ChorkiApp() {
       return { ...prev, entriesByMember: nextEntries };
     });
     logAuditInBackground(auditAction, auditDetail);
+    return true;
   };
 
   const handleSaveMember = async (
@@ -531,13 +592,13 @@ function ChorkiApp() {
     prevLinkedEmail: string,
     auditAction: string,
     auditDetail: string
-  ) => {
+  ): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await upsertMemberDoc(member, isUpdate, prevLinkedEmail);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => {
@@ -548,15 +609,16 @@ function ChorkiApp() {
       return { ...prev, members: nextMembers };
     });
     logAuditInBackground(auditAction, auditDetail);
+    return true;
   };
 
-  const handleDeleteMember = async (member: MemberRecord) => {
+  const handleDeleteMember = async (member: MemberRecord): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await deleteMemberDoc(member);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     const mid = memberDocId(member.id);
@@ -570,15 +632,16 @@ function ChorkiApp() {
       };
     });
     logAuditInBackground('সদস্য স্থায়ীভাবে মুছা হয়েছে', `${member.name} (#${toBnDigits(member.code)})`);
+    return true;
   };
 
-  const handleBulkAddMembers = async (members: MemberRecord[]) => {
+  const handleBulkAddMembers = async (members: MemberRecord[]): Promise<boolean> => {
     if (!isDemoMode) {
       try {
-        await Promise.all(members.map((m) => upsertMemberDoc(m, false, '')));
+        await bulkAddMembersToFirestore(members);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -586,28 +649,30 @@ function ChorkiApp() {
       members: [...prev.members, ...members].sort((a, b) => a.id - b.id),
     }));
     logAuditInBackground('একাধিক সদস্য যোগ', `${toBnDigits(members.length)} জন সদস্য`);
+    return true;
   };
 
-  const handleSaveConfig = async (config: SamityConfig) => {
+  const handleSaveConfig = async (config: SamityConfig): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await saveConfigDoc(config);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({ ...prev, config }));
     logAuditInBackground('নিয়মাবলী পরিবর্তন', `শেয়ার ৳${toBnDigits(config.sharePrice)}, জরিমানা ৳${toBnDigits(config.finePerWeek)}`);
+    return true;
   };
 
-  const handleSaveOfficer = async (officer: OfficerRecord, isUpdate: boolean) => {
+  const handleSaveOfficer = async (officer: OfficerRecord, isUpdate: boolean): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await upsertOfficerDoc(officer, isUpdate);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => {
@@ -618,15 +683,16 @@ function ChorkiApp() {
       return { ...prev, officers: next };
     });
     logAuditInBackground('পরিচালক হালনাগাদ', `${officer.name} (${officer.role})`);
+    return true;
   };
 
-  const handleDeleteOfficer = async (email: string) => {
+  const handleDeleteOfficer = async (email: string): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await deleteOfficerDoc(email);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -635,15 +701,16 @@ function ChorkiApp() {
     }));
     logAuditInBackground('পরিচালক অপসারণ', email);
     notify('পরিচালকের প্রবেশাধিকার বাতিল হয়েছে।');
+    return true;
   };
 
-  const handleSaveCashEntry = async (entry: CashEntryRecord, isUpdate: boolean) => {
+  const handleSaveCashEntry = async (entry: CashEntryRecord, isUpdate: boolean): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await upsertCashEntryDoc(entry, isUpdate);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -651,15 +718,16 @@ function ChorkiApp() {
       cashEntries: [entry, ...prev.cashEntries.filter((c) => c.id !== entry.id)],
     }));
     logAuditInBackground(entry.type === 'income' ? 'অন্যান্য আয়' : 'খরচ', `${entry.title} — ৳${toBnDigits(entry.amount)}`);
+    return true;
   };
 
-  const handleDeleteCashEntry = async (id: string) => {
+  const handleDeleteCashEntry = async (id: string): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await deleteCashEntryDoc(id);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -668,9 +736,10 @@ function ChorkiApp() {
     }));
     logAuditInBackground('ক্যাশ এন্ট্রি মুছা হয়েছে', id);
     notify('ক্যাশ এন্ট্রি মুছে ফেলা হয়েছে।');
+    return true;
   };
 
-  const handleImportBackup = async (parsed: ReturnType<typeof parseLegacyBackupJson>) => {
+  const handleImportBackup = async (parsed: ReturnType<typeof parseLegacyBackupJson>): Promise<boolean> => {
     if (!isDemoMode) {
       try {
         await importBackupToFirestore(
@@ -682,7 +751,7 @@ function ChorkiApp() {
         );
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -693,19 +762,21 @@ function ChorkiApp() {
       cashEntries: parsed.cashEntries,
     }));
     logAuditInBackground('ব্যাকআপ ইমপোর্ট', `${toBnDigits(parsed.members.length)} জন সদস্য`);
+    return true;
   };
 
   const handleLoadOfficialMembers = () => {
     setConfirmOpts({
       title: '১০২ জন সদস্যের মূল তালিকা লোড করবেন?',
-      description: 'সমিতি শুরুর তারিখ ২০/১১/২০২৬ নির্ধারণ করে ১০২ জন সদস্য (মোট ৩৮৭টি শেয়ার, খতিয়ান পৃষ্ঠা ২–২০৫) সংরক্ষণ করা হবে।\n\nএটি চালিয়ে যেতে চান?',
+      description: 'সমিতি শুরুর তারিখ ২০/১১/২০২৬ নির্ধারণ করে ১০২ জন সদস্যের মধ্য থেকে শুধু অনুপস্থিত সদস্যদের যুক্ত করা হবে (মোট ৩৮৭টি শেয়ার, খতিয়ান পৃষ্ঠা ২–২০৫)।\n\nআগে থেকে থাকা সদস্যদের ইমেইল, ফোন, অভিভাবক ও শেয়ার-ইতিহাস নিরাপদে অপরিবর্তিত থাকবে।',
       confirmLabel: 'হ্যাঁ, লোড করুন',
       onConfirm: async () => {
         const { buildOfficialMembers, OFFICIAL_TOTAL_SHARES } = await import('./domain/chorkiMembers');
         const officialMembers = buildOfficialMembers(OFFICIAL_START_ISO, samityState.config.address);
+        let result = { added: 0, skipped: 0 };
         if (!isDemoMode) {
           try {
-            await importOfficialMembersToFirestore(
+            result = await importOfficialMembersToFirestore(
               officialMembers,
               OFFICIAL_START_ISO,
               samityState.config
@@ -714,18 +785,28 @@ function ChorkiApp() {
             notify(parseFriendlyError(err), 'err');
             return;
           }
+        } else {
+          const existingIds = new Set(samityState.members.map((m) => m.id));
+          const addedCount = officialMembers.filter((m) => !existingIds.has(m.id)).length;
+          result = { added: addedCount, skipped: officialMembers.length - addedCount };
         }
-        setSamityState((prev) => ({
-          ...prev,
-          config: { ...prev.config, startIso: OFFICIAL_START_ISO },
-          members: officialMembers,
-        }));
+        setSamityState((prev) => {
+          const existingIds = new Set(prev.members.map((m) => m.id));
+          const missing = officialMembers.filter((m) => !existingIds.has(m.id));
+          return {
+            ...prev,
+            config: { ...prev.config, startIso: OFFICIAL_START_ISO },
+            members: [...prev.members, ...missing].sort((a, b) => a.id - b.id),
+          };
+        });
         setSelectedFridayIso(OFFICIAL_START_ISO);
         logAuditInBackground(
           'মূল তালিকা লোড',
-          `২০/১১/২০২৬ থেকে শুরু — ১০২ জন সদস্য (${toBnDigits(OFFICIAL_TOTAL_SHARES)} শেয়ার)`
+          `নতুন ${toBnDigits(result.added)} জন যুক্ত, ${toBnDigits(result.skipped)} জন আগেই ছিল (${toBnDigits(OFFICIAL_TOTAL_SHARES)} শেয়ার)`
         );
-        notify('১০২ জন সদস্য ও শুরুর তারিখ ২০/১১/২০২৬ সফলভাবে সংরক্ষিত হয়েছে!');
+        notify(
+          `১০২ জন সদস্যের মধ্যে ${toBnDigits(result.added)} জন নতুন যুক্ত হয়েছে (${toBnDigits(result.skipped)} জন আগেই ছিল, তাদের তথ্য সুরক্ষিত রাখা হয়েছে)।`
+        );
       },
     });
   };
@@ -751,7 +832,45 @@ function ChorkiApp() {
   }
 
   // Real Read-Only Customer/Member Portal
-  if (!isDemoMode && access?.role === 'member' && portalData) {
+  if (!isDemoMode && access?.role === 'member') {
+    if (loadError && !portalData) {
+      return (
+        <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-5">
+          <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-6 text-center space-y-4">
+            <h2 className="text-lg font-bold text-[#912018]">পাসবই লোড করা যায়নি</h2>
+            <p className="text-sm text-[#4a5d52] leading-relaxed">{loadError}</p>
+            <div className="flex gap-2.5 justify-center">
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={handleRefreshAccess}
+                className="px-4 py-2.5 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] disabled:opacity-60"
+              >
+                {authBusy ? 'চেষ্টা হচ্ছে...' : 'পুনরায় চেষ্টা করুন'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="px-4 py-2.5 rounded-xl border border-[#c8d4cc] bg-white text-sm font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+              >
+                বের হন
+              </button>
+            </div>
+          </div>
+          <ToastBanner toast={toast} onDismiss={dismissToast} />
+        </div>
+      );
+    }
+
+    if (!portalData) {
+      return (
+        <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-4">
+          <p className="text-sm font-semibold text-[#0e5a36]">আপনার পাসবই লোড হচ্ছে...</p>
+          <ToastBanner toast={toast} onDismiss={dismissToast} />
+        </div>
+      );
+    }
+
     return (
       <>
         <Suspense fallback={<ViewFallback />}>
@@ -762,7 +881,7 @@ function ChorkiApp() {
             onExit={handleSignOut}
           />
         </Suspense>
-        <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+        <ToastBanner toast={toast} onDismiss={dismissToast} />
       </>
     );
   }
@@ -781,7 +900,7 @@ function ChorkiApp() {
             onExit={() => setDemoMemberPreview(false)}
           />
         </Suspense>
-        <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+        <ToastBanner toast={toast} onDismiss={dismissToast} />
       </>
     );
   }
@@ -795,15 +914,64 @@ function ChorkiApp() {
           errorMessage={authError}
           noticeMessage={authNotice}
           unassignedLabel={access?.role === 'none' ? (access.loginLabel || access.email) : null}
+          defaultRequestName={access?.displayName || auth.currentUser?.displayName || ''}
           onGoogleSignIn={handleGoogleSignIn}
           onPasswordSignIn={handlePasswordSignIn}
           onPasswordSignUp={handlePasswordSignUp}
           onPasswordReset={handlePasswordReset}
           onRefreshAccess={handleRefreshAccess}
+          onSubmitAccessRequest={handleSubmitAccessRequest}
           onSignOut={handleSignOut}
         />
-        <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+        <ToastBanner toast={toast} onDismiss={dismissToast} />
       </>
+    );
+  }
+
+  // CRITICAL: Never open an empty staff shell if cloud loading failed (prevents destructive re-import!)
+  if (!isDemoMode && (loadError || !dataLoaded)) {
+    return (
+      <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-5">
+        <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-6 text-center space-y-4">
+          <img
+            src="/chorki-logo.png"
+            alt="চরকী সঞ্চয় সমিতি"
+            width={48}
+            height={48}
+            decoding="async"
+            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde5df] p-0.5"
+          />
+          {loadError ? (
+            <>
+              <h2 className="text-lg font-bold text-[#912018]">ডাটাবেজ থেকে তথ্য লোড করা যায়নি</h2>
+              <p className="text-sm text-[#4a5d52] leading-relaxed">{loadError}</p>
+              <p className="text-xs text-[#64756a]">
+                আপনার আসল হিসাব নিরাপদ রাখতে ফাঁকা অ্যাপ খোলা হয়নি। ইন্টারনেট সংযোগ দেখে পুনরায় চেষ্টা করুন।
+              </p>
+              <div className="flex gap-2.5 justify-center pt-1">
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={handleRefreshAccess}
+                  className="px-4 py-2.5 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] disabled:opacity-60"
+                >
+                  {authBusy ? 'চেষ্টা হচ্ছে...' : 'পুনরায় চেষ্টা করুন'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="px-4 py-2.5 rounded-xl border border-[#c8d4cc] bg-white text-sm font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+                >
+                  বের হন
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm font-semibold text-[#0e5a36]">সমিতির তথ্য লোড হচ্ছে...</p>
+          )}
+        </div>
+        <ToastBanner toast={toast} onDismiss={dismissToast} />
+      </div>
     );
   }
 
@@ -896,7 +1064,7 @@ function ChorkiApp() {
       </Suspense>
 
       <ConfirmDialog options={confirmOpts} onClose={() => setConfirmOpts(null)} />
-      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+      <ToastBanner toast={toast} onDismiss={dismissToast} />
     </>
   );
 }

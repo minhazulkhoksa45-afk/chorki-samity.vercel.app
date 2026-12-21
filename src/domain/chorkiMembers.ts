@@ -139,14 +139,18 @@ export function buildOfficialMembers(
         note: `খতিয়ান পৃষ্ঠা ${m.pageNo}`,
       },
     ],
+    ledgerPage: m.pageNo,
     inactive: false,
   }));
 }
 
 export function getMemberLedgerPage(member: MemberRecord): string {
+  if (typeof member.ledgerPage === 'string' && member.ledgerPage.trim()) {
+    return member.ledgerPage.trim();
+  }
   const hist = member.shareHistory || [];
   for (const h of hist) {
-    const match = /খতিয়ান পৃষ্ঠা\s*(.+)/.exec(h.note || '');
+    const match = /খতিয়ান পৃষ্ঠা\s*([^·]+)/.exec(h.note || '');
     if (match && match[1]) return match[1].trim();
   }
   return '';

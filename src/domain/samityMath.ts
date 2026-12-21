@@ -7,6 +7,7 @@ import {
   MemberLedgerSummary,
   MemberRecord,
   MemberWeekStatus,
+  RateHistoryEntry,
   SamityConfig,
   SamityState,
   SCHEMA_LIMITS,
@@ -71,9 +72,16 @@ export function isValidEmail(email: string): boolean {
   return trimmed === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+export function normalizeBdPhoneDigits(phone: string): string {
+  let cleaned = fromBnDigits(String(phone || '')).replace(/[\s\-()+]/g, '');
+  if (cleaned.startsWith('8801') && cleaned.length === 13) {
+    cleaned = cleaned.slice(2);
+  }
+  return cleaned;
+}
+
 export function isValidBdPhone(phone: string): boolean {
-  const cleaned = fromBnDigits(phone).replace(/[\s-]/g, '');
-  return /^01[3-9]\d{8}$/.test(cleaned);
+  return /^01[3-9]\d{8}$/.test(normalizeBdPhoneDigits(phone));
 }
 
 /** Matches Firestore security rule emailToKey() verbatim */
@@ -203,7 +211,12 @@ export function buildFridayCalendar(
   return { fridays, byIso, months };
 }
 
-export const CALENDAR = buildFridayCalendar();
+export const CALENDAR = buildFridayCalendar(
+  2026,
+  10,
+  Math.max(2035, new Date().getFullYear() + 5),
+  11
+);
 export const ALL_FRIDAYS = CALENDAR.fridays;
 export const FRI_BY_ISO = CALENDAR.byIso;
 export const MONTH_LIST = CALENDAR.months;
@@ -252,8 +265,14 @@ export function upsertShareHistory(
   maxShares = 25
 ): ShareHistoryEntry[] {
   const safeShares = clampShares(newShares, maxShares);
-  const safeNote = String(note || 'শেয়ার পরিবর্তন').trim().slice(0, SCHEMA_LIMITS.NAME_MAX);
   const existing = member.shareHistory ? [...member.shareHistory] : [];
+  const prevSameDate = existing.find((h) => h.effectiveFrom === effectiveFrom);
+  let safeNote = String(note || 'শেয়ার পরিবর্তন').trim().slice(0, SCHEMA_LIMITS.NAME_MAX);
+  // Preserve ledger page note prefix if replacing an entry that stored it
+  if (prevSameDate && /খতিয়ান পৃষ্ঠা/.test(prevSameDate.note || '') && !/খতিয়ান পৃষ্ঠা/.test(safeNote)) {
+    const pagePart = prevSameDate.note.split('·')[0].trim();
+    safeNote = `${pagePart} · ${safeNote}`.slice(0, SCHEMA_LIMITS.NAME_MAX);
+  }
   const filtered = existing.filter((h) => h.effectiveFrom !== effectiveFrom);
   filtered.push({ effectiveFrom, shares: safeShares, note: safeNote });
   const sorted = sortShareHistory(filtered);
@@ -266,6 +285,58 @@ export function getLatestShares(history: ShareHistoryEntry[], fallback = 1): num
   return sorted[sorted.length - 1].shares;
 }
 
+export function sortRateHistory(history: RateHistoryEntry[]): RateHistoryEntry[] {
+  return [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+}
+
+function getRateForWeek(
+  history: RateHistoryEntry[] | undefined,
+  fallbackValue: number,
+  iso: string
+): number {
+  if (!history || history.length === 0) return round2(Math.max(0, fallbackValue));
+  const sorted = sortRateHistory(history);
+  let effective = sorted[0].value;
+  for (const item of sorted) {
+    if (item.effectiveFrom <= iso) {
+      effective = item.value;
+    } else {
+      break;
+    }
+  }
+  return round2(Math.max(0, effective));
+}
+
+export function getSharePriceForWeek(config: SamityConfig, iso: string): number {
+  return getRateForWeek(config.sharePriceHistory, config.sharePrice, iso);
+}
+
+export function getFineForWeek(config: SamityConfig, iso: string): number {
+  return getRateForWeek(config.fineHistory, config.finePerWeek, iso);
+}
+
+export function upsertRateHistory(
+  existing: RateHistoryEntry[] | undefined,
+  previousDefault: number,
+  startIso: string,
+  effectiveFrom: string,
+  newValue: number,
+  note: string
+): RateHistoryEntry[] {
+  const safeVal = round2(Math.max(0, newValue));
+  const base: RateHistoryEntry[] =
+    existing && existing.length > 0
+      ? [...existing]
+      : [{ effectiveFrom: startIso, value: round2(Math.max(0, previousDefault)), note: 'প্রাথমিক হার' }];
+  const filtered = base.filter((h) => h.effectiveFrom !== effectiveFrom);
+  filtered.push({
+    effectiveFrom,
+    value: safeVal,
+    note: String(note || 'হার পরিবর্তন').trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+  });
+  return sortRateHistory(filtered).slice(-SCHEMA_LIMITS.RATE_HISTORY_MAX);
+}
+
 export function blankWeeklyEntry(iso: string): WeeklyEntryRecord {
   return {
     iso,
@@ -275,6 +346,7 @@ export function blankWeeklyEntry(iso: string): WeeklyEntryRecord {
     loanIn: 0,
     charge: 0,
     fine: 0,
+    arrearsFine: 0,
     fineWaived: false,
     waivedAmount: 0,
     waiveNote: '',
@@ -292,7 +364,8 @@ export function isWeeklyEntryEmpty(r: WeeklyEntryRecord): boolean {
     !(r.waivedAmount > 0) &&
     !r.waiveNote &&
     !r.note &&
-    !(r.savings || r.withdraw || r.loanOut || r.loanIn || r.charge || r.fine)
+    (!Array.isArray(r.covers) || r.covers.length === 0) &&
+    !(r.savings || r.withdraw || r.loanOut || r.loanIn || r.charge || r.fine || r.arrearsFine)
   );
 }
 
@@ -325,10 +398,35 @@ export function loanBalanceBeforeWeek(entries: Record<string, WeeklyEntryRecord>
   return round2(Math.max(0, bal));
 }
 
+function resolveEntryArrearsFine(
+  memberEntries: Record<string, WeeklyEntryRecord>,
+  entry: WeeklyEntryRecord | null,
+  config: SamityConfig
+): number {
+  if (!entry || !(entry.fine > 0)) return 0;
+  if (typeof entry.arrearsFine === 'number' && Number.isFinite(entry.arrearsFine)) {
+    return round2(Math.max(0, Math.min(entry.fine, entry.arrearsFine)));
+  }
+  // Backward-compatible fallback for older entries recorded before arrearsFine existed
+  if (Array.isArray(entry.covers) && entry.covers.length > 0) {
+    let inferred = 0;
+    for (const coveredIso of entry.covers) {
+      const prevEntry = memberEntries[coveredIso];
+      const base = getFineForWeek(config, coveredIso);
+      const waived = prevEntry?.fineWaived
+        ? base
+        : Math.min(base, prevEntry?.waivedAmount || 0);
+      inferred += Math.max(0, base - waived);
+    }
+    return round2(Math.min(entry.fine, inferred));
+  }
+  return 0;
+}
+
 /**
  * Compute detailed week status for a single member on a single Friday.
- * CRITICAL FIX: Separates THIS week's due from previous unpaid weeks so ticking one member
- * on one Friday NEVER silently marks previous weeks paid or bundles everyone together.
+ * Separates THIS week's due and fine strictly from previous unpaid weeks so ticking
+ * or waiving one Friday NEVER silently alters other weeks or drops arrears fines.
  */
 export function computeMemberWeekStatus(
   member: MemberRecord,
@@ -341,7 +439,9 @@ export function computeMemberWeekStatus(
   const entry = memberEntries[iso] || null;
   const paidMap = buildMemberPaidMap(memberEntries);
   const sharesOnWeek = getSharesForWeek(member, iso);
-  const weeklyDue = round2(sharesOnWeek * config.sharePrice);
+  const weekSharePrice = getSharePriceForWeek(config, iso);
+  const weekFineRate = getFineForWeek(config, iso);
+  const weeklyDue = round2(sharesOnWeek * weekSharePrice);
   const loanBalBefore = loanBalanceBeforeWeek(memberEntries, iso);
   const suggestedCharge = calcServiceCharge(loanBalBefore, config.chargePerThousand);
 
@@ -361,8 +461,8 @@ export function computeMemberWeekStatus(
 
     const prevEntry = memberEntries[f.iso] || null;
     const prevShares = getSharesForWeek(member, f.iso);
-    const prevSavingsDue = round2(prevShares * config.sharePrice);
-    const prevBaseFine = round2(config.finePerWeek);
+    const prevSavingsDue = round2(prevShares * getSharePriceForWeek(config, f.iso));
+    const prevBaseFine = getFineForWeek(config, f.iso);
     const prevWaived = prevEntry ? !!prevEntry.fineWaived : false;
     const prevWaivedAmt = prevWaived
       ? prevBaseFine
@@ -383,12 +483,16 @@ export function computeMemberWeekStatus(
     });
   }
 
-  // Own week's fine applies ONLY if this week itself is overdue (before cutoff/today) or already recorded
+  // Isolate ONLY this week's own fine (never mixing arrearsFine collected together!)
+  const arrearsFinePaid = isPaidSelf ? resolveEntryArrearsFine(memberEntries, entry, config) : 0;
+  const ownRecordedFine = entry ? round2(Math.max(0, (entry.fine || 0) - arrearsFinePaid)) : 0;
   const isOverdueSelf = iso < (cutoffIso || todayIso()) && !isPaid && iso >= startIso;
-  const baseFine = entry && entry.fine > 0
-    ? round2(entry.fine + (entry.waivedAmount || 0))
+  const hasExplicitWaiver = !!(entry && (entry.fineWaived || (entry.waivedAmount || 0) > 0));
+
+  const baseFine = entry && (ownRecordedFine > 0 || hasExplicitWaiver)
+    ? round2(ownRecordedFine + (entry.waivedAmount || 0))
     : isOverdueSelf
-      ? round2(config.finePerWeek)
+      ? weekFineRate
       : 0;
 
   const fineWaived = !!(entry && entry.fineWaived);
@@ -396,7 +500,7 @@ export function computeMemberWeekStatus(
     ? baseFine
     : round2(Math.min(baseFine, entry?.waivedAmount || 0));
   const netFine = entry && isPaidSelf
-    ? round2(entry.fine)
+    ? ownRecordedFine
     : round2(Math.max(0, baseFine - waivedAmount));
 
   const totalPreviousSavingsDue = round2(
@@ -422,6 +526,7 @@ export function computeMemberWeekStatus(
     baseFine,
     waivedAmount,
     netFine,
+    arrearsFinePaid,
     fineWaived,
     waiveNote: entry?.waiveNote || '',
     unpaidPreviousWeeks,
@@ -434,6 +539,7 @@ export function computeMemberWeekStatus(
 /**
  * Pure transition: Tick ONE member for ONLY THIS Friday (explicit single-week collection).
  * Optionally pass `selectedArrearIsos` if the officer explicitly chose to collect specific missed weeks.
+ * Preserves arrears fines even if THIS week's own fine is waived.
  */
 export function buildSingleTickEntry(
   member: MemberRecord,
@@ -451,6 +557,7 @@ export function buildSingleTickEntry(
 
   const arrearsSavings = round2(validArrears.reduce((s, w) => s + w.savingsDue, 0));
   const arrearsFine = round2(validArrears.reduce((s, w) => s + w.netFine, 0));
+  const ownFine = prevEntry?.fineWaived ? 0 : status.netFine;
 
   return {
     ...(prevEntry || blankWeeklyEntry(iso)),
@@ -459,7 +566,8 @@ export function buildSingleTickEntry(
     covers: validArrears.map((w) => w.iso).slice(0, SCHEMA_LIMITS.COVERS_MAX),
     savings: round2(status.weeklyDue + arrearsSavings),
     charge: prevEntry?.charge && prevEntry.charge > 0 ? prevEntry.charge : status.suggestedCharge,
-    fine: prevEntry?.fineWaived ? 0 : round2(status.netFine + arrearsFine),
+    fine: round2(ownFine + arrearsFine),
+    arrearsFine,
     collector: collectorName,
   };
 }
@@ -480,12 +588,14 @@ export function buildSingleUntickEntry(
     savings: 0,
     charge: 0,
     fine: 0,
+    arrearsFine: 0,
     collector: collectorName,
   };
 }
 
 /**
  * Pure transition: Individual per-week fine waiver (supports FULL waive, PARTIAL waive, or RESTORE).
+ * Only modifies THIS week's own fine, never wiping any separately recorded arrearsFine!
  */
 export function buildIndividualFineWaiveEntry(
   existing: WeeklyEntryRecord | null | undefined,
@@ -493,12 +603,18 @@ export function buildIndividualFineWaiveEntry(
   baseFineForWeek: number,
   waiveAmount: number,
   waiveNote: string,
-  collectorName: string
+  collectorName: string,
+  knownArrearsFine?: number
 ): WeeklyEntryRecord {
   const base = round2(Math.max(0, baseFineForWeek));
   const clampedWaive = round2(Math.max(0, Math.min(base, waiveAmount)));
   const isFullWaive = base > 0 && clampedWaive >= base;
   const current = existing || blankWeeklyEntry(iso);
+  const arrearsFine =
+    typeof knownArrearsFine === 'number' && Number.isFinite(knownArrearsFine)
+      ? round2(Math.max(0, knownArrearsFine))
+      : round2(Math.max(0, Math.min(current.fine || 0, current.arrearsFine || 0)));
+  const nextOwnFine = round2(Math.max(0, base - clampedWaive));
 
   return {
     ...current,
@@ -506,7 +622,8 @@ export function buildIndividualFineWaiveEntry(
     fineWaived: isFullWaive,
     waivedAmount: clampedWaive,
     waiveNote: String(waiveNote || '').trim().slice(0, SCHEMA_LIMITS.WAIVE_NOTE_MAX),
-    fine: current.paid ? round2(Math.max(0, base - clampedWaive)) : current.fine,
+    fine: current.paid ? round2(nextOwnFine + arrearsFine) : current.fine,
+    arrearsFine: current.paid ? arrearsFine : 0,
     collector: collectorName,
   };
 }
@@ -533,7 +650,7 @@ export function computeMemberLedger(
   for (const f of ALL_FRIDAYS) {
     const r = memberEntries[f.iso] || null;
     const sharesOnWeek = getSharesForWeek(member, f.iso);
-    const weeklyDue = round2(sharesOnWeek * config.sharePrice);
+    const weeklyDue = round2(sharesOnWeek * getSharePriceForWeek(config, f.iso));
     const suggestedCharge = calcServiceCharge(loanBalance, config.chargePerThousand);
 
     const savings = r ? round2(r.savings) : 0;
@@ -632,6 +749,9 @@ export interface CooperativeCashSummary {
   fineIn: number;
   otherIncomeIn: number;
   expenseOut: number;
+  /** Cash computed strictly from actual recorded entries (never drops when member becomes inactive) */
+  recordedCashBalance: number;
+  /** Assumed total including active members' share capital */
   cashInHand: number;
 }
 
@@ -671,9 +791,10 @@ export function computeCooperativeSummary(state: SamityState): CooperativeCashSu
   const shareCapital = round2(totalShares * state.config.sharePrice);
   const netSavings = round2(savingsIn - withdrawOut);
   const loanBalance = round2(Math.max(0, loanOut - loanIn));
-  const cashInHand = round2(
-    shareCapital + savingsIn + loanIn + chargeIn + fineIn + otherIncomeIn - loanOut - withdrawOut - expenseOut
+  const recordedCashBalance = round2(
+    savingsIn + loanIn + chargeIn + fineIn + otherIncomeIn - loanOut - withdrawOut - expenseOut
   );
+  const cashInHand = round2(shareCapital + recordedCashBalance);
 
   return {
     shareCapital,
@@ -688,6 +809,7 @@ export function computeCooperativeSummary(state: SamityState): CooperativeCashSu
     fineIn: round2(fineIn),
     otherIncomeIn: round2(otherIncomeIn),
     expenseOut: round2(expenseOut),
+    recordedCashBalance,
     cashInHand,
   };
 }
@@ -812,7 +934,7 @@ export function computeWeeklyReport(
       totals.chargeIn += entry.charge || 0;
       totals.fineIn += entry.fine || 0;
       if (entry.fineWaived) {
-        totals.fineWaived += round2(Math.max(entry.waivedAmount || 0, state.config.finePerWeek));
+        totals.fineWaived += round2(Math.max(entry.waivedAmount || 0, getFineForWeek(state.config, fri.iso)));
       } else {
         totals.fineWaived += entry.waivedAmount || 0;
       }
@@ -822,8 +944,13 @@ export function computeWeeklyReport(
     activeCount++;
     const st = computeMemberWeekStatus(m, entries, fri.iso, state.config, fri.iso);
     expectedSavings += st.weeklyDue;
-    if (st.isPaid) paidCount++;
-    totalFineDue += st.netFine + st.totalPreviousFineDue;
+    if (st.isPaid) {
+      paidCount++;
+    } else {
+      // Only count UNPAID fine as due (already-paid fine is NOT due!)
+      totalFineDue += st.netFine;
+    }
+    totalFineDue += st.totalPreviousFineDue;
     if (
       st.fineWaived ||
       st.waivedAmount > 0 ||
@@ -949,9 +1076,15 @@ export function memberMatchesQuery(member: MemberRecord, rawQuery: string): bool
   );
 }
 
-/** CSV cell escaping with formula-injection protection */
+/** CSV cell escaping with formula-injection protection (preserves numeric & negative numbers) */
 export function csvCell(v: unknown): string {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return `"${String(v)}"`;
+  }
   let s = String(v == null ? '' : v);
+  if (/^-?\d+(\.\d+)?$/.test(s)) {
+    return `"${s}"`;
+  }
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 }
@@ -1002,6 +1135,9 @@ export function parseLegacyBackupJson(rawText: string): {
       joinedIso: isValidIso(m.joinedIso) ? m.joinedIso : startIso,
       currentShares: getLatestShares(history, shares),
       shareHistory: sortShareHistory(history).slice(-SCHEMA_LIMITS.SHARE_HISTORY_MAX),
+      ...(typeof m.ledgerPage === 'string' && m.ledgerPage.trim()
+        ? { ledgerPage: m.ledgerPage.trim().slice(0, SCHEMA_LIMITS.LEDGER_PAGE_MAX) }
+        : {}),
       inactive: !!m.inactive,
     });
   }
@@ -1027,6 +1163,9 @@ export function parseLegacyBackupJson(rawText: string): {
         loanIn: clampNonNeg(r.loanIn),
         charge: clampNonNeg(r.charge),
         fine: clampNonNeg(r.fine),
+        ...(typeof r.arrearsFine === 'number' && Number.isFinite(r.arrearsFine)
+          ? { arrearsFine: clampNonNeg(r.arrearsFine) }
+          : {}),
         fineWaived: !!r.fineWaived,
         waivedAmount: clampNonNeg(r.waivedAmount),
         waiveNote: String(r.waiveNote || '').slice(0, SCHEMA_LIMITS.WAIVE_NOTE_MAX),

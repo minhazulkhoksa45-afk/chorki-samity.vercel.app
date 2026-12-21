@@ -37,29 +37,40 @@ export function SignInView({
   errorMessage,
   noticeMessage,
   unassignedLabel,
+  defaultRequestName,
   onGoogleSignIn,
   onPasswordSignIn,
   onPasswordSignUp,
   onPasswordReset,
   onRefreshAccess,
+  onSubmitAccessRequest,
   onSignOut,
 }: {
   busy: boolean;
   errorMessage: string | null;
   noticeMessage: string | null;
   unassignedLabel: string | null;
+  defaultRequestName?: string;
   onGoogleSignIn: () => void;
   onPasswordSignIn: (identifier: string, password: string) => Promise<void>;
   onPasswordSignUp: (name: string, identifier: string, password: string) => Promise<void>;
   onPasswordReset: (identifier: string) => Promise<void>;
   onRefreshAccess: () => Promise<void>;
+  onSubmitAccessRequest?: (requestedName?: string) => Promise<void>;
   onSignOut: () => void;
 }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
+  const [requestName, setRequestName] = useState(defaultRequestName || '');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  React.useEffect(() => {
+    if (defaultRequestName && !requestName) {
+      setRequestName(defaultRequestName);
+    }
+  }, [defaultRequestName, requestName]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +121,44 @@ export function SignInView({
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{errorMessage}</span>
                   </div>
+                )}
+
+                {noticeMessage && (
+                  <div className="p-3 rounded-xl bg-[#eef7f1] border border-[#a6d6b8] text-[#0e5a36] text-xs flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{noticeMessage}</span>
+                  </div>
+                )}
+
+                {onSubmitAccessRequest && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await onSubmitAccessRequest(requestName);
+                    }}
+                    className="space-y-2.5 pt-2 border-t border-[#ebf0ec]"
+                  >
+                    <label htmlFor="req-fullname" className="block text-xs font-semibold text-[#35483d]">
+                      আপনার নাম দিয়ে অনুমোদনের অনুরোধ পাঠান / পুনরায় পাঠান
+                    </label>
+                    <input
+                      id="req-fullname"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={requestName}
+                      onChange={(e) => setRequestName(e.target.value)}
+                      placeholder="পূর্ণ নাম লিখুন"
+                      className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full h-10 rounded-xl border border-[#0e5a36] bg-[#eef7f1] hover:bg-[#dfeee5] disabled:opacity-60 text-[#093d24] text-xs font-semibold transition-colors"
+                    >
+                      {busy ? 'পাঠানো হচ্ছে...' : 'অনুমোদনের অনুরোধ পাঠান'}
+                    </button>
+                  </form>
                 )}
 
                 <div className="flex gap-2.5">

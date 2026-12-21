@@ -47,6 +47,7 @@ interface WaiverModalState {
   weekLabel: string;
   baseFine: number;
   existingEntry: WeeklyEntryRecord | null;
+  arrearsFinePaid?: number;
 }
 
 interface EntryModalState {
@@ -70,13 +71,13 @@ export function CollectionView({
   selectedFridayIso: string;
   onSelectFriday: (iso: string) => void;
   collectorName: string;
-  onSaveEntry: (member: MemberRecord, entry: WeeklyEntryRecord, auditAction: string, auditDetail: string) => Promise<void>;
-  onDeleteEntry: (member: MemberRecord, iso: string) => Promise<void>;
+  onSaveEntry: (member: MemberRecord, entry: WeeklyEntryRecord, auditAction: string, auditDetail: string) => Promise<boolean>;
+  onDeleteEntry: (member: MemberRecord, iso: string) => Promise<boolean>;
   onBatchSaveEntries: (
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[],
     auditAction: string,
     auditDetail: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
@@ -214,13 +215,15 @@ export function CollectionView({
     try {
       if (status.isPaidSelf) {
         const next = buildSingleUntickEntry(status.entry, selectedFridayIso, collectorName);
-        await onSaveEntry(
+        const ok = await onSaveEntry(
           member,
           next,
           'আদায় বাতিল',
           `${member.name} — ${fridayInfo.bnDate} তারিখের টিক বাতিল`
         );
-        onNotify(`${member.name}-এর শুধুমাত্র ${fridayInfo.bnDate} তারিখের আদায় বাতিল হয়েছে।`);
+        if (ok) {
+          onNotify(`${member.name}-এর শুধুমাত্র ${fridayInfo.bnDate} তারিখের আদায় বাতিল হয়েছে।`);
+        }
       } else {
         const next = buildSingleTickEntry(
           member,
@@ -234,14 +237,16 @@ export function CollectionView({
           next.covers.length > 0
             ? ` (সাথে নির্বাচিত ${toBnDigits(next.covers.length)}টি বকেয়া সপ্তাহ)`
             : ' (শুধুমাত্র এই সপ্তাহ)';
-        await onSaveEntry(
+        const ok = await onSaveEntry(
           member,
           next,
           'সাপ্তাহিক আদায়',
           `${member.name} — ${fridayInfo.bnDate}: সঞ্চয় ${formatBnMoney(next.savings)}${extraLabel}`
         );
-        setSelectedArrearsByMember((prev) => ({ ...prev, [member.id]: [] }));
-        onNotify(`${member.name}-এর আদায় সংরক্ষিত হয়েছে${extraLabel}`);
+        if (ok) {
+          setSelectedArrearsByMember((prev) => ({ ...prev, [member.id]: [] }));
+          onNotify(`${member.name}-এর আদায় সংরক্ষিত হয়েছে${extraLabel}`);
+        }
       }
     } finally {
       setBusyId(null);
@@ -264,9 +269,10 @@ export function CollectionView({
     weekIso: string,
     weekLabel: string,
     baseFine: number,
-    existingEntry: WeeklyEntryRecord | null
+    existingEntry: WeeklyEntryRecord | null,
+    arrearsFinePaid?: number
   ) => {
-    setWaiverModal({ member, weekIso, weekLabel, baseFine, existingEntry });
+    setWaiverModal({ member, weekIso, weekLabel, baseFine, existingEntry, arrearsFinePaid });
     const existingWaive = existingEntry?.fineWaived
       ? baseFine
       : existingEntry?.waivedAmount || 0;
@@ -276,7 +282,7 @@ export function CollectionView({
 
   const submitWaiver = async (overrideAmount?: number) => {
     if (!waiverModal) return;
-    const { member, weekIso, weekLabel, baseFine, existingEntry } = waiverModal;
+    const { member, weekIso, weekLabel, baseFine, existingEntry, arrearsFinePaid } = waiverModal;
     const amount = overrideAmount !== undefined ? overrideAmount : clampNonNeg(waiverAmountInput);
     const clamped = Math.min(baseFine, amount);
     const note = overrideAmount === 0 ? '' : waiverNoteInput.trim();
@@ -286,7 +292,8 @@ export function CollectionView({
       baseFine,
       clamped,
       note,
-      collectorName
+      collectorName,
+      arrearsFinePaid
     );
     const actionLabel =
       clamped === 0
@@ -294,27 +301,29 @@ export function CollectionView({
         : clamped >= baseFine
           ? 'সম্পূর্ণ জরিমানা মাফ'
           : 'আংশিক জরিমানা মাফ';
-    setWaiverModal(null);
-    await onSaveEntry(
+    const ok = await onSaveEntry(
       member,
       updated,
       actionLabel,
       `${member.name} — ${weekLabel}: মাফ ${formatBnMoney(clamped)}${note ? ` (${note})` : ''}`
     );
+    if (!ok) return;
+    setWaiverModal(null);
     onNotify(`${member.name}-এর ${weekLabel} সপ্তাহের ${actionLabel} সংরক্ষিত হয়েছে।`);
   };
 
   const openEntryModal = (member: MemberRecord, status: MemberWeekStatus) => {
     const e = status.entry;
     setEntryModal({ member, iso: selectedFridayIso, status });
+    // New entries start unchecked and at 0 so opening to record a loan never silently marks savings paid
     setEntryForm({
-      paid: e ? e.paid : true,
-      savings: String(e ? e.savings : status.weeklyDue),
+      paid: e ? e.paid : false,
+      savings: String(e ? e.savings : 0),
       withdraw: String(e?.withdraw || 0),
       loanOut: String(e?.loanOut || 0),
       loanIn: String(e?.loanIn || 0),
-      charge: String(e && e.charge > 0 ? e.charge : status.suggestedCharge),
-      fine: String(e ? e.fine : status.netFine),
+      charge: String(e ? e.charge : 0),
+      fine: String(e ? e.fine : 0),
       note: e?.note || '',
     });
   };
@@ -337,13 +346,14 @@ export function CollectionView({
       note: entryForm.note.trim().slice(0, 240),
       collector: collectorName,
     };
-    setEntryModal(null);
-    await onSaveEntry(
+    const ok = await onSaveEntry(
       member,
       updated,
       'বিস্তারিত এন্ট্রি',
       `${member.name} — ${fridayInfo.bnDate} (সঞ্চয় ${formatBnMoney(updated.savings)}, ঋণ ${formatBnMoney(updated.loanOut)}, আদায় ${formatBnMoney(updated.loanIn)})`
     );
+    if (!ok) return;
+    setEntryModal(null);
     onNotify(`${member.name}-এর বিস্তারিত হিসাব সংরক্ষিত হয়েছে।`);
   };
 
@@ -374,12 +384,13 @@ export function CollectionView({
             []
           ),
         }));
-        setUndoSnapshot({ label: `${fridayInfo.bnDate} বাল্ক আদায়`, items: snapshot });
-        await onBatchSaveEntries(
+        const ok = await onBatchSaveEntries(
           nextItems,
           'বাল্ক সাপ্তাহিক আদায়',
           `${fridayInfo.bnDate} — ${toBnDigits(nextItems.length)} জন সদস্যের শুধুমাত্র এই সপ্তাহ আদায়`
         );
+        if (!ok) return;
+        setUndoSnapshot({ label: `${fridayInfo.bnDate} বাল্ক আদায়`, items: snapshot });
         onNotify(`${toBnDigits(nextItems.length)} জন সদস্যের আদায় সংরক্ষিত হয়েছে।`);
       },
     });
@@ -388,12 +399,13 @@ export function CollectionView({
   const handleUndoBulk = async () => {
     if (!undoSnapshot) return;
     const snap = undoSnapshot;
-    setUndoSnapshot(null);
-    await onBatchSaveEntries(
+    const ok = await onBatchSaveEntries(
       snap.items,
       'বাল্ক আদায় পূর্বাবস্থায় ফেরত',
       `${snap.label} — ${toBnDigits(snap.items.length)} জন সদস্যের পরিবর্তন বাতিল`
     );
+    if (!ok) return;
+    setUndoSnapshot(null);
     onNotify('সর্বশেষ বাল্ক আদায় পূর্বাবস্থায় ফেরত আনা হয়েছে।');
   };
 
@@ -693,7 +705,8 @@ export function CollectionView({
                               selectedFridayIso,
                               fridayInfo.bnDate,
                               status.baseFine,
-                              status.entry
+                              status.entry,
+                              status.arrearsFinePaid
                             )
                           }
                           className="px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#8a6706] hover:bg-[#fcf5e0] transition-colors whitespace-nowrap"
@@ -1036,8 +1049,8 @@ export function CollectionView({
                   type="button"
                   onClick={async () => {
                     const m = entryModal.member;
-                    setEntryModal(null);
-                    await onDeleteEntry(m, selectedFridayIso);
+                    const ok = await onDeleteEntry(m, selectedFridayIso);
+                    if (ok) setEntryModal(null);
                   }}
                   className="px-3 py-2 rounded-lg text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2]"
                 >

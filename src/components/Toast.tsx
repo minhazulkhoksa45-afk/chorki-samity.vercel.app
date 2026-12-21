@@ -16,11 +16,12 @@ export function ToastBanner({
   toast: ToastItem | null;
   onDismiss: () => void;
 }) {
+  const toastId = toast?.id;
   useEffect(() => {
-    if (!toast) return;
+    if (toastId === undefined) return;
     const t = setTimeout(onDismiss, 3600);
     return () => clearTimeout(t);
-  }, [toast, onDismiss]);
+  }, [toastId, onDismiss]);
 
   if (!toast) return null;
 

@@ -32,6 +32,7 @@ import {
   memberMatchesQuery,
   sortShareHistory,
   toBnDigits,
+  todayIso,
   upsertShareHistory,
 } from '../domain/samityMath';
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
@@ -54,9 +55,9 @@ export function MembersView({
   isAdmin: boolean;
   initialAddModalOpen: boolean;
   onClearInitialAddModal: () => void;
-  onSaveMember: (member: MemberRecord, isUpdate: boolean, prevLinkedEmail: string, auditAction: string, auditDetail: string) => Promise<void>;
-  onDeleteMember: (member: MemberRecord) => Promise<void>;
-  onBulkAddMembers: (members: MemberRecord[]) => Promise<void>;
+  onSaveMember: (member: MemberRecord, isUpdate: boolean, prevLinkedEmail: string, auditAction: string, auditDetail: string) => Promise<boolean>;
+  onDeleteMember: (member: MemberRecord) => Promise<boolean>;
+  onBulkAddMembers: (members: MemberRecord[]) => Promise<boolean>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
@@ -159,6 +160,15 @@ export function MembersView({
       onNotify('অনুগ্রহ করে একটি সঠিক গুগল ইমেইল লিখুন।', 'err');
       return;
     }
+    if (cleanEmail) {
+      const duplicate = state.members.find(
+        (m) => m.id !== editingMember?.id && (m.linkedEmail || '').trim().toLowerCase() === cleanEmail
+      );
+      if (duplicate) {
+        onNotify(`এই ইমেইলটি ইতিমধ্যেই "${duplicate.name}" (#${toBnDigits(duplicate.code)})-এর সাথে যুক্ত আছে।`, 'err');
+        return;
+      }
+    }
     const safeShares = clampShares(form.shares, state.config.maxShares);
 
     if (editingMember) {
@@ -171,14 +181,15 @@ export function MembersView({
         linkedEmail: cleanEmail,
         joinedIso: form.joinedIso,
       };
-      setShowAddModal(false);
-      await onSaveMember(
+      const ok = await onSaveMember(
         updated,
         true,
         editingMember.linkedEmail || '',
         'সদস্য তথ্য হালনাগাদ',
         `${updated.name} (#${toBnDigits(updated.code)})`
       );
+      if (!ok) return;
+      setShowAddModal(false);
       onNotify(`${updated.name}-এর তথ্য হালনাগাদ হয়েছে।`);
     } else {
       const maxId = state.members.reduce((mx, m) => Math.max(mx, m.id), 0);
@@ -202,14 +213,15 @@ export function MembersView({
         ],
         inactive: false,
       };
-      setShowAddModal(false);
-      await onSaveMember(
+      const ok = await onSaveMember(
         newMember,
         false,
         '',
         'নতুন সদস্য যোগ',
         `${newMember.name} (#${toBnDigits(newMember.code)}) · ${toBnDigits(safeShares)} শেয়ার`
       );
+      if (!ok) return;
+      setShowAddModal(false);
       onNotify(`${newMember.name} সফলভাবে যুক্ত হয়েছেন।`);
     }
   };
@@ -224,13 +236,14 @@ export function MembersView({
       confirmLabel: nextInactive ? 'নিষ্ক্রিয় করুন' : 'সক্রিয় করুন',
       danger: nextInactive,
       onConfirm: async () => {
-        await onSaveMember(
+        const ok = await onSaveMember(
           { ...member, inactive: nextInactive },
           true,
           member.linkedEmail || '',
           nextInactive ? 'সদস্য নিষ্ক্রিয়' : 'সদস্য সক্রিয়',
           `${member.name} (#${toBnDigits(member.code)})`
         );
+        if (!ok) return;
         onNotify(
           nextInactive
             ? `${member.name} নিষ্ক্রিয় করা হয়েছে।`
@@ -247,8 +260,9 @@ export function MembersView({
       confirmLabel: 'স্থায়ীভাবে মুছুন',
       danger: true,
       onConfirm: async () => {
+        const ok = await onDeleteMember(member);
+        if (!ok) return;
         if (selectedMemberId === member.id) setSelectedMemberId(null);
-        await onDeleteMember(member);
         onNotify(`${member.name}-কে তালিকা থেকে মুছে ফেলা হয়েছে।`);
       },
     });
@@ -270,14 +284,15 @@ export function MembersView({
       shareHistory: updatedHistory,
       currentShares: getLatestShares(updatedHistory, newShares),
     };
-    setShareChangeNote('');
-    await onSaveMember(
+    const ok = await onSaveMember(
       updatedMember,
       true,
       selectedMember.linkedEmail || '',
       'ভবিষ্যৎ শেয়ার পরিবর্তন',
       `${selectedMember.name} — ${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার`
     );
+    if (!ok) return;
+    setShareChangeNote('');
     onNotify(
       `${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার কার্যকর হবে। পুরনো সপ্তাহের হিসাব অপরিবর্তিত থাকবে।`
     );
@@ -320,9 +335,10 @@ export function MembersView({
       nextId++;
     }
     if (created.length === 0) return;
+    const ok = await onBulkAddMembers(created);
+    if (!ok) return;
     setBulkText('');
     setShowBulkModal(false);
-    await onBulkAddMembers(created);
     onNotify(`${toBnDigits(created.length)} জন নতুন সদস্য যুক্ত হয়েছেন।`);
   };
 
@@ -643,7 +659,7 @@ export function MembersView({
           <ul className="divide-y divide-[#ebf0ec]">
             {filteredMembers.map((member) => {
               const sortedHist = sortShareHistory(member.shareHistory || []);
-              const activeRefIso = state.config.startIso;
+              const activeRefIso = todayIso();
               const upcomingChange = sortedHist.find((h) => h.effectiveFrom > activeRefIso);
               const currentEffectiveShares = sortedHist.reduce(
                 (acc, h) => (h.effectiveFrom <= activeRefIso ? h.shares : acc),

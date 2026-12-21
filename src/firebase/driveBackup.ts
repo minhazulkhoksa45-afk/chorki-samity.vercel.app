@@ -114,15 +114,25 @@ export async function listDriveBackups(token: string): Promise<DriveBackupFile[]
   const q = encodeURIComponent(
     "name contains 'chorki-backup-' and mimeType = 'application/json' and trashed = false"
   );
-  const res = await driveFetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size)&pageSize=20`,
-    token
-  );
-  if (!res.ok) {
-    throw new Error('Google Drive ব্যাকআপ তালিকা লোড করা যায়নি।');
+  const all: DriveBackupFile[] = [];
+  let pageToken = '';
+  for (let page = 0; page < 10; page++) {
+    const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const res = await driveFetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime%20desc&fields=nextPageToken,files(id,name,createdTime,size)&pageSize=100${tokenParam}`,
+      token
+    );
+    if (!res.ok) {
+      throw new Error('Google Drive ব্যাকআপ তালিকা লোড করা যায়নি।');
+    }
+    const data = (await res.json()) as { files?: DriveBackupFile[]; nextPageToken?: string };
+    if (data.files && data.files.length > 0) {
+      all.push(...data.files);
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
   }
-  const data = (await res.json()) as { files?: DriveBackupFile[] };
-  return data.files || [];
+  return all;
 }
 
 export async function downloadDriveBackup(token: string, fileId: string): Promise<string> {

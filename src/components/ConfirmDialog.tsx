@@ -7,7 +7,7 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<unknown>;
 }
 
 export function ConfirmDialog({
@@ -66,7 +66,9 @@ export function ConfirmDialog({
             onClick={() => {
               const fn = options.onConfirm;
               onClose();
-              fn();
+              void Promise.resolve(fn()).catch((err) => {
+                console.error('Confirm action failed:', err);
+              });
             }}
             className={`px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors whitespace-nowrap ${
               options.danger

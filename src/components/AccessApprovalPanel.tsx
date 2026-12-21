@@ -30,7 +30,7 @@ function findMatchingMemberId(req: AccessRequestRecord, members: MemberRecord[])
     const hit = members.find((m) => m.linkedEmail.toLowerCase() === req.loginId.toLowerCase());
     if (hit) return hit.id;
   }
-  return members[0]?.id || 0;
+  return 0;
 }
 
 export function AccessApprovalPanel({
@@ -254,7 +254,7 @@ export function AccessApprovalPanel({
                       </select>
                     ) : (
                       <select
-                        value={memberChoice[req.uid] || findMatchingMemberId(req, members)}
+                        value={memberChoice[req.uid] ?? findMatchingMemberId(req, members)}
                         onChange={(e) =>
                           setMemberChoice((prev) => ({
                             ...prev,
@@ -263,6 +263,7 @@ export function AccessApprovalPanel({
                         }
                         className="h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs max-w-[240px]"
                       >
+                        <option value={0}>— সদস্য নির্বাচন করুন —</option>
                         {members.map((m) => (
                           <option key={m.id} value={m.id}>
                             #{toBnDigits(m.code)} — {m.name}
@@ -273,7 +274,10 @@ export function AccessApprovalPanel({
 
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={
+                        busy ||
+                        (type === 'member' && !(memberChoice[req.uid] ?? findMatchingMemberId(req, members)))
+                      }
                       onClick={() => handleApprove(req)}
                       className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] disabled:opacity-50"
                     >

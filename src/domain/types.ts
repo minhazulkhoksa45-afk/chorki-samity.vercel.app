@@ -15,6 +15,12 @@ export interface ShareHistoryEntry {
   note: string;
 }
 
+export interface RateHistoryEntry {
+  effectiveFrom: string; // YYYY-MM-DD
+  value: number;
+  note: string;
+}
+
 export interface SamityConfig {
   name: string;
   address: string;
@@ -24,6 +30,8 @@ export interface SamityConfig {
   finePerWeek: number;
   chargePerThousand: number;
   startIso: string; // YYYY-MM-DD
+  sharePriceHistory?: RateHistoryEntry[];
+  fineHistory?: RateHistoryEntry[];
 }
 
 export interface OfficerRecord {
@@ -66,6 +74,7 @@ export interface MemberRecord {
   joinedIso: string;
   currentShares: number;
   shareHistory: ShareHistoryEntry[];
+  ledgerPage?: string;
   inactive: boolean;
 }
 
@@ -77,6 +86,7 @@ export interface WeeklyEntryRecord {
   loanIn: number;
   charge: number;
   fine: number;
+  arrearsFine?: number;
   fineWaived: boolean;
   waivedAmount: number;
   waiveNote: string;
@@ -129,6 +139,7 @@ export interface MemberWeekStatus {
   baseFine: number;
   waivedAmount: number;
   netFine: number;
+  arrearsFinePaid?: number;
   fineWaived: boolean;
   waiveNote: string;
   unpaidPreviousWeeks: UnpaidWeekBreakdown[];
@@ -225,7 +236,9 @@ export const SCHEMA_LIMITS = {
   NOTE_MAX: 240,
   WAIVE_NOTE_MAX: 200,
   SHARE_HISTORY_MAX: 30,
+  RATE_HISTORY_MAX: 30,
   COVERS_MAX: 60,
+  LEDGER_PAGE_MAX: 40,
   MAX_SHARES_HARD: 500,
   MAX_AMOUNT: 100000000,
 } as const;

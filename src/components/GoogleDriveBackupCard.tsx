@@ -97,14 +97,16 @@ function GoogleMark() {
 
 export function GoogleDriveBackupCard({
   state,
+  isAdmin = true,
   isDemo,
   onImportBackup,
   onRequestConfirm,
   onNotify,
 }: {
   state: SamityState;
+  isAdmin?: boolean;
   isDemo: boolean;
-  onImportBackup: (parsed: ReturnType<typeof parseLegacyBackupJson>) => Promise<void>;
+  onImportBackup: (parsed: ReturnType<typeof parseLegacyBackupJson>) => Promise<boolean>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
@@ -205,7 +207,8 @@ export function GoogleDriveBackupCard({
         description: `"${file.name}" ফাইলে ${toBnDigits(parsed.members.length)} জন সদস্য, ${toBnDigits(parsed.cashEntries.length)}টি ক্যাশ এন্ট্রি এবং শুরুর তারিখ ${formatIsoToBnDate(parsed.startIso)} রয়েছে।\n\nএটি ফিরিয়ে আনলে বর্তমান সদস্য তালিকা ও হিসাব এই ব্যাকআপ অনুযায়ী হালনাগাদ হবে।`,
         confirmLabel: 'হ্যাঁ, ফিরিয়ে আনুন',
         onConfirm: async () => {
-          await onImportBackup(parsed);
+          const ok = await onImportBackup(parsed);
+          if (!ok) return;
           onNotify(`"${file.name}" থেকে ${toBnDigits(parsed.members.length)} জন সদস্যের হিসাব ফিরিয়ে আনা হয়েছে।`);
         },
       });
@@ -368,15 +371,17 @@ export function GoogleDriveBackupCard({
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleRestoreClick(file)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#0e5a36] hover:bg-[#eef7f1] disabled:opacity-50"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>{isBusy ? 'অপেক্ষা...' : 'ফিরিয়ে আনুন'}</span>
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRestoreClick(file)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#0e5a36] hover:bg-[#eef7f1] disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{isBusy ? 'অপেক্ষা...' : 'ফিরিয়ে আনুন'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isBusy}

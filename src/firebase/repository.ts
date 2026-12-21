@@ -11,8 +11,12 @@ import {
   limit,
   orderBy,
   query,
+  Query,
+  QueryDocumentSnapshot,
+  DocumentData,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -27,6 +31,7 @@ import {
   MemberRecord,
   OfficerRecord,
   OfficerRole,
+  RateHistoryEntry,
   SamityConfig,
   SamityState,
   SCHEMA_LIMITS,
@@ -34,7 +39,15 @@ import {
   UserAccessRole,
   WeeklyEntryRecord,
 } from '../domain/types';
-import { emailToKey, isValidIso, memberDocId, NormalizedLoginId, PHONE_AUTH_DOMAIN, round2 } from '../domain/samityMath';
+import {
+  emailToKey,
+  isValidIso,
+  isWeeklyEntryEmpty,
+  memberDocId,
+  NormalizedLoginId,
+  PHONE_AUTH_DOMAIN,
+  round2,
+} from '../domain/samityMath';
 import { auth, db } from './config';
 import { handleFirestoreError, OperationType } from './errors';
 
@@ -73,6 +86,7 @@ function sanitizeWeeklyEntryPayload(entry: WeeklyEntryRecord, uid: string) {
     loanIn: round2(Math.max(0, entry.loanIn || 0)),
     charge: round2(Math.max(0, entry.charge || 0)),
     fine: round2(Math.max(0, entry.fine || 0)),
+    arrearsFine: round2(Math.max(0, entry.arrearsFine || 0)),
     fineWaived: !!entry.fineWaived,
     waivedAmount: round2(Math.max(0, entry.waivedAmount || 0)),
     waiveNote: String(entry.waiveNote || '').trim().slice(0, SCHEMA_LIMITS.WAIVE_NOTE_MAX),
@@ -85,6 +99,18 @@ function sanitizeWeeklyEntryPayload(entry: WeeklyEntryRecord, uid: string) {
     updatedAt: serverTimestamp(),
     updatedBy: uid,
   };
+}
+
+function sanitizeRateHistory(history: RateHistoryEntry[] | undefined): RateHistoryEntry[] | undefined {
+  if (!Array.isArray(history) || history.length === 0) return undefined;
+  return history
+    .filter((h) => h && isValidIso(h.effectiveFrom) && Number.isFinite(Number(h.value)))
+    .slice(-SCHEMA_LIMITS.RATE_HISTORY_MAX)
+    .map((h) => ({
+      effectiveFrom: h.effectiveFrom,
+      value: round2(Math.max(0, Number(h.value))),
+      note: String(h.note || '').trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+    }));
 }
 
 function sanitizeShareHistory(member: MemberRecord) {
@@ -221,10 +247,24 @@ export async function resolveUserAccess(user: User): Promise<ResolvedUserAccess>
   return { role: 'none', displayName: baseName, email, loginLabel, authMethod };
 }
 
+function parseRateHistory(raw: unknown): RateHistoryEntry[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out = raw
+    .filter((h): h is Record<string, unknown> => !!h && typeof h === 'object' && isValidIso((h as Record<string, unknown>).effectiveFrom))
+    .map((h) => ({
+      effectiveFrom: String(h.effectiveFrom),
+      value: round2(Math.max(0, Number(h.value) || 0)),
+      note: String(h.note || ''),
+    }));
+  return out.length > 0 ? out : undefined;
+}
+
 function parseConfigSnap(cfgRes: Awaited<ReturnType<typeof getDoc>> | null): SamityConfig {
   let config: SamityConfig = { ...DEFAULT_CONFIG };
   if (cfgRes && cfgRes.exists()) {
     const d = cfgRes.data() as Record<string, unknown>;
+    const sharePriceHistory = parseRateHistory(d.sharePriceHistory);
+    const fineHistory = parseRateHistory(d.fineHistory);
     config = {
       name: String(d.name || DEFAULT_CONFIG.name),
       address: String(d.address || DEFAULT_CONFIG.address),
@@ -234,125 +274,140 @@ function parseConfigSnap(cfgRes: Awaited<ReturnType<typeof getDoc>> | null): Sam
       finePerWeek: Number(d.finePerWeek ?? DEFAULT_CONFIG.finePerWeek),
       chargePerThousand: Number(d.chargePerThousand ?? DEFAULT_CONFIG.chargePerThousand),
       startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
+      ...(sharePriceHistory ? { sharePriceHistory } : {}),
+      ...(fineHistory ? { fineHistory } : {}),
     };
   }
   return config;
 }
 
-function parseStaffSnapshots(
+function parseStaffDocs(
   cfgRes: Awaited<ReturnType<typeof getDoc>> | null,
-  offRes: Awaited<ReturnType<typeof getDocs>> | null,
-  memRes: Awaited<ReturnType<typeof getDocs>> | null,
-  entriesRes: Awaited<ReturnType<typeof getDocs>> | null,
-  expRes: Awaited<ReturnType<typeof getDocs>> | null,
-  logRes: Awaited<ReturnType<typeof getDocs>> | null
+  offDocs: QueryDocumentSnapshot<DocumentData>[],
+  memDocs: QueryDocumentSnapshot<DocumentData>[],
+  entryDocs: QueryDocumentSnapshot<DocumentData>[],
+  expDocs: QueryDocumentSnapshot<DocumentData>[],
+  logDocs: QueryDocumentSnapshot<DocumentData>[]
 ): SamityState {
   const config = parseConfigSnap(cfgRes);
 
   const officers: OfficerRecord[] = [];
-  if (offRes) {
-    offRes.forEach((docSnap) => {
-      const d = docSnap.data() as Record<string, unknown>;
-      if (d.email && typeof d.active === 'boolean') {
-        officers.push({
-          email: String(d.email).toLowerCase(),
-          name: String(d.name || ''),
-          role: (d.role as OfficerRole) || 'ক্যাশিয়ার',
-          active: d.active,
-        });
-      }
-    });
+  for (const docSnap of offDocs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    if (d.email && typeof d.active === 'boolean') {
+      officers.push({
+        email: String(d.email).toLowerCase(),
+        name: String(d.name || ''),
+        role: (d.role as OfficerRole) || 'ক্যাশিয়ার',
+        active: d.active,
+      });
+    }
   }
 
   const members: MemberRecord[] = [];
-  if (memRes) {
-    memRes.forEach((docSnap) => {
-      const d = docSnap.data() as Record<string, unknown>;
-      const id = Number(d.id);
-      if (!(id > 0)) return;
-      members.push({
-        id,
-        code: String(d.code || String(id).padStart(2, '0')),
-        name: String(d.name || ''),
-        guardian: String(d.guardian || ''),
-        phone: String(d.phone || ''),
-        address: String(d.address || ''),
-        linkedEmail: String(d.linkedEmail || '').toLowerCase(),
-        joinedIso: isValidIso(d.joinedIso) ? d.joinedIso : config.startIso,
-        currentShares: Number(d.currentShares) || 1,
-        shareHistory: Array.isArray(d.shareHistory) && d.shareHistory.length > 0
-          ? d.shareHistory as MemberRecord['shareHistory']
-          : [{ effectiveFrom: config.startIso, shares: Number(d.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
-        inactive: !!d.inactive,
-      });
+  for (const docSnap of memDocs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    const id = Number(d.id);
+    if (!(id > 0)) continue;
+    const ledgerPage = typeof d.ledgerPage === 'string' && d.ledgerPage.trim() ? d.ledgerPage.trim() : undefined;
+    members.push({
+      id,
+      code: String(d.code || String(id).padStart(2, '0')),
+      name: String(d.name || ''),
+      guardian: String(d.guardian || ''),
+      phone: String(d.phone || ''),
+      address: String(d.address || ''),
+      linkedEmail: String(d.linkedEmail || '').toLowerCase(),
+      joinedIso: isValidIso(d.joinedIso) ? d.joinedIso : config.startIso,
+      currentShares: Number(d.currentShares) || 1,
+      shareHistory: Array.isArray(d.shareHistory) && d.shareHistory.length > 0
+        ? d.shareHistory as MemberRecord['shareHistory']
+        : [{ effectiveFrom: config.startIso, shares: Number(d.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
+      ...(ledgerPage ? { ledgerPage } : {}),
+      inactive: !!d.inactive,
     });
-    members.sort((a, b) => a.id - b.id);
   }
+  members.sort((a, b) => a.id - b.id);
 
   const entriesByMember: Record<string, Record<string, WeeklyEntryRecord>> = {};
-  if (entriesRes) {
-    entriesRes.forEach((eDoc) => {
-      const parentMemberDoc = eDoc.ref.parent.parent;
-      if (!parentMemberDoc) return;
-      const mid = parentMemberDoc.id;
-      const d = eDoc.data() as Record<string, unknown>;
-      const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
-      if (!isValidIso(iso)) return;
-      if (!entriesByMember[mid]) entriesByMember[mid] = {};
-      entriesByMember[mid][iso] = {
-        iso,
-        savings: Number(d.savings) || 0,
-        withdraw: Number(d.withdraw) || 0,
-        loanOut: Number(d.loanOut) || 0,
-        loanIn: Number(d.loanIn) || 0,
-        charge: Number(d.charge) || 0,
-        fine: Number(d.fine) || 0,
-        fineWaived: !!d.fineWaived,
-        waivedAmount: Number(d.waivedAmount) || 0,
-        waiveNote: String(d.waiveNote || ''),
-        paid: !!d.paid,
-        covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
-        collector: String(d.collector || ''),
-        note: String(d.note || ''),
-        updatedAtMs: toTimestampMs(d.updatedAt),
-      };
-    });
+  for (const eDoc of entryDocs) {
+    const parentMemberDoc = eDoc.ref.parent.parent;
+    if (!parentMemberDoc) continue;
+    const mid = parentMemberDoc.id;
+    const d = eDoc.data() as Record<string, unknown>;
+    const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
+    if (!isValidIso(iso)) continue;
+    if (!entriesByMember[mid]) entriesByMember[mid] = {};
+    entriesByMember[mid][iso] = {
+      iso,
+      savings: Number(d.savings) || 0,
+      withdraw: Number(d.withdraw) || 0,
+      loanOut: Number(d.loanOut) || 0,
+      loanIn: Number(d.loanIn) || 0,
+      charge: Number(d.charge) || 0,
+      fine: Number(d.fine) || 0,
+      ...(typeof d.arrearsFine === 'number' && Number.isFinite(d.arrearsFine)
+        ? { arrearsFine: Number(d.arrearsFine) }
+        : {}),
+      fineWaived: !!d.fineWaived,
+      waivedAmount: Number(d.waivedAmount) || 0,
+      waiveNote: String(d.waiveNote || ''),
+      paid: !!d.paid,
+      covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
+      collector: String(d.collector || ''),
+      note: String(d.note || ''),
+      updatedAtMs: toTimestampMs(d.updatedAt),
+    };
   }
 
   const cashEntries: CashEntryRecord[] = [];
-  if (expRes) {
-    expRes.forEach((docSnap) => {
-      const d = docSnap.data() as Record<string, unknown>;
-      cashEntries.push({
-        id: String(d.id || docSnap.id),
-        type: d.type === 'income' ? 'income' : 'expense',
-        title: String(d.title || ''),
-        amount: Number(d.amount) || 0,
-        dateIso: isValidIso(d.dateIso) ? d.dateIso : config.startIso,
-        collector: String(d.collector || ''),
-        note: String(d.note || ''),
-      });
+  for (const docSnap of expDocs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    cashEntries.push({
+      id: String(d.id || docSnap.id),
+      type: d.type === 'income' ? 'income' : 'expense',
+      title: String(d.title || ''),
+      amount: Number(d.amount) || 0,
+      dateIso: isValidIso(d.dateIso) ? d.dateIso : config.startIso,
+      collector: String(d.collector || ''),
+      note: String(d.note || ''),
     });
-    cashEntries.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
   }
+  cashEntries.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
 
   const auditLogs: AuditLogRecord[] = [];
-  if (logRes) {
-    logRes.forEach((docSnap) => {
-      const d = docSnap.data() as Record<string, unknown>;
-      auditLogs.push({
-        id: String(d.id || docSnap.id),
-        who: String(d.who || ''),
-        whoEmail: String(d.whoEmail || ''),
-        action: String(d.action || ''),
-        detail: String(d.detail || ''),
-        createdAtMs: toTimestampMs(d.createdAt),
-      });
+  for (const docSnap of logDocs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    auditLogs.push({
+      id: String(d.id || docSnap.id),
+      who: String(d.who || ''),
+      whoEmail: String(d.whoEmail || ''),
+      action: String(d.action || ''),
+      detail: String(d.detail || ''),
+      createdAtMs: toTimestampMs(d.createdAt),
     });
-    auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
   }
+  auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
 
   return { config, officers, members, entriesByMember, cashEntries, auditLogs };
+}
+
+/** Paginate any Firestore query using startAfter() so large collections are never silently truncated */
+async function fetchAllPaginated(
+  baseQueryBuilder: (cursor?: QueryDocumentSnapshot<DocumentData>, pageSize?: number) => Query<DocumentData>,
+  pageSize = 500,
+  maxPages = 50
+): Promise<QueryDocumentSnapshot<DocumentData>[]> {
+  const all: QueryDocumentSnapshot<DocumentData>[] = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const snap = await getDocs(baseQueryBuilder(cursor, pageSize));
+    if (snap.empty) break;
+    all.push(...snap.docs);
+    if (snap.docs.length < pageSize) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return all;
 }
 
 /**
@@ -363,54 +418,69 @@ export async function loadStaffSamityStateFromCache(): Promise<SamityState | nul
   try {
     const [cfgRes, offRes, memRes, entriesRes, expRes, logRes] = await Promise.all([
       getDocFromCache(doc(db, 'samity', 'config')).catch(() => null),
-      getDocsFromCache(query(collection(db, 'officers'), limit(50))).catch(() => null),
-      getDocsFromCache(query(collection(db, 'members'), limit(300))).catch(() => null),
-      getDocsFromCache(query(collectionGroup(db, 'entries'), limit(5000))).catch(() => null),
-      getDocsFromCache(query(collection(db, 'expenses'), limit(300))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'officers'), limit(200))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'members'), limit(1000))).catch(() => null),
+      getDocsFromCache(query(collectionGroup(db, 'entries'))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'expenses'))).catch(() => null),
       getDocsFromCache(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(() => null),
     ]);
     if (!memRes || memRes.empty) return null;
-    return parseStaffSnapshots(cfgRes, offRes, memRes, entriesRes, expRes, logRes);
+    return parseStaffDocs(
+      cfgRes,
+      offRes ? offRes.docs : [],
+      memRes.docs,
+      entriesRes ? entriesRes.docs : [],
+      expRes ? expRes.docs : [],
+      logRes ? logRes.docs : []
+    );
   } catch {
     return null;
   }
 }
 
 /**
- * Load full cooperative state for Admin / Officers in ONE parallel round-trip
- * using collectionGroup('entries') instead of 102 sequential subcollection queries.
+ * Load full cooperative state for Admin / Officers with full pagination (no silent truncation)
+ * and real error propagation (never silently opens an empty app on offline/quota/permission failure).
  */
 export async function loadStaffSamityState(): Promise<SamityState> {
-  const [cfgRes, offRes, memRes, entriesRes, expRes, logRes] = await Promise.all([
-    getDoc(doc(db, 'samity', 'config')).catch((err) => {
-      handleFirestoreError(err, OperationType.GET, 'samity/config');
-      return null;
-    }),
-    getDocs(query(collection(db, 'officers'), limit(50))).catch((err) => {
-      handleFirestoreError(err, OperationType.LIST, 'officers');
-      return null;
-    }),
-    getDocs(query(collection(db, 'members'), limit(300))).catch((err) => {
-      handleFirestoreError(err, OperationType.LIST, 'members');
-      return null;
-    }),
-    getDocs(query(collectionGroup(db, 'entries'), limit(5000))).catch((err) => {
-      console.warn('collectionGroup entries failed, falling back skipped:', err instanceof Error ? err.message : err);
-      return null;
-    }),
-    getDocs(query(collection(db, 'expenses'), limit(300))).catch((err) => {
-      handleFirestoreError(err, OperationType.LIST, 'expenses');
-      return null;
-    }),
-    getDocs(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(async () => {
-      return getDocs(query(collection(db, 'auditLogs'), where('action', '!=', ''), limit(80))).catch((innerErr) => {
-        handleFirestoreError(innerErr, OperationType.LIST, 'auditLogs');
-        return null;
-      });
-    }),
-  ]);
+  try {
+    const [cfgRes, offDocs, memDocs, entryDocs, expDocs, logRes] = await Promise.all([
+      getDoc(doc(db, 'samity', 'config')),
+      fetchAllPaginated(
+        (cur, size = 200) =>
+          cur ? query(collection(db, 'officers'), startAfter(cur), limit(size)) : query(collection(db, 'officers'), limit(size)),
+        200,
+        10
+      ),
+      fetchAllPaginated(
+        (cur, size = 500) =>
+          cur ? query(collection(db, 'members'), startAfter(cur), limit(size)) : query(collection(db, 'members'), limit(size)),
+        500,
+        20
+      ),
+      fetchAllPaginated(
+        (cur, size = 1000) =>
+          cur
+            ? query(collectionGroup(db, 'entries'), startAfter(cur), limit(size))
+            : query(collectionGroup(db, 'entries'), limit(size)),
+        1000,
+        100
+      ),
+      fetchAllPaginated(
+        (cur, size = 500) =>
+          cur ? query(collection(db, 'expenses'), startAfter(cur), limit(size)) : query(collection(db, 'expenses'), limit(size)),
+        500,
+        40
+      ),
+      getDocs(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(async () => {
+        return getDocs(query(collection(db, 'auditLogs'), where('action', '!=', ''), limit(80)));
+      }),
+    ]);
 
-  return parseStaffSnapshots(cfgRes, offRes, memRes, entriesRes, expRes, logRes);
+    return parseStaffDocs(cfgRes, offDocs, memDocs, entryDocs, expDocs, logRes.docs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'samity state');
+  }
 }
 
 /** Fast cache-only read for a linked member so their passbook opens instantly */
@@ -426,16 +496,16 @@ export async function loadMemberPortalDataFromCache(memberId: string): Promise<{
       getDocsFromCache(query(collection(db, 'members', memberId, 'entries'), limit(250))).catch(() => null),
     ]);
     if (!memSnap || !memSnap.exists()) return null;
-    return parseMemberPortalSnapshots(cfgSnap, memSnap, entriesSnap);
+    return parseMemberPortalDocs(cfgSnap, memSnap, entriesSnap ? entriesSnap.docs : []);
   } catch {
     return null;
   }
 }
 
-function parseMemberPortalSnapshots(
+function parseMemberPortalDocs(
   cfgSnap: Awaited<ReturnType<typeof getDoc>> | null,
   memSnap: Awaited<ReturnType<typeof getDoc>>,
-  entriesSnap: Awaited<ReturnType<typeof getDocs>> | null
+  entryDocs: QueryDocumentSnapshot<DocumentData>[]
 ): {
   config: SamityConfig;
   member: MemberRecord;
@@ -444,6 +514,7 @@ function parseMemberPortalSnapshots(
   const config = parseConfigSnap(cfgSnap);
   const md = memSnap.data() as Record<string, unknown>;
   const id = Number(md.id);
+  const ledgerPage = typeof md.ledgerPage === 'string' && md.ledgerPage.trim() ? md.ledgerPage.trim() : undefined;
   const member: MemberRecord = {
     id,
     code: String(md.code || String(id).padStart(2, '0')),
@@ -457,63 +528,67 @@ function parseMemberPortalSnapshots(
     shareHistory: Array.isArray(md.shareHistory) && md.shareHistory.length > 0
       ? md.shareHistory as MemberRecord['shareHistory']
       : [{ effectiveFrom: config.startIso, shares: Number(md.currentShares) || 1, note: 'প্রাথমিক শেয়ার' }],
+    ...(ledgerPage ? { ledgerPage } : {}),
     inactive: !!md.inactive,
   };
 
   const entries: Record<string, WeeklyEntryRecord> = {};
-  if (entriesSnap) {
-    entriesSnap.forEach((eDoc) => {
-      const d = eDoc.data() as Record<string, unknown>;
-      const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
-      if (!isValidIso(iso)) return;
-      entries[iso] = {
-        iso,
-        savings: Number(d.savings) || 0,
-        withdraw: Number(d.withdraw) || 0,
-        loanOut: Number(d.loanOut) || 0,
-        loanIn: Number(d.loanIn) || 0,
-        charge: Number(d.charge) || 0,
-        fine: Number(d.fine) || 0,
-        fineWaived: !!d.fineWaived,
-        waivedAmount: Number(d.waivedAmount) || 0,
-        waiveNote: String(d.waiveNote || ''),
-        paid: !!d.paid,
-        covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
-        collector: String(d.collector || ''),
-        note: String(d.note || ''),
-        updatedAtMs: toTimestampMs(d.updatedAt),
-      };
-    });
+  for (const eDoc of entryDocs) {
+    const d = eDoc.data() as Record<string, unknown>;
+    const iso = isValidIso(d.iso) ? d.iso : eDoc.id;
+    if (!isValidIso(iso)) continue;
+    entries[iso] = {
+      iso,
+      savings: Number(d.savings) || 0,
+      withdraw: Number(d.withdraw) || 0,
+      loanOut: Number(d.loanOut) || 0,
+      loanIn: Number(d.loanIn) || 0,
+      charge: Number(d.charge) || 0,
+      fine: Number(d.fine) || 0,
+      ...(typeof d.arrearsFine === 'number' && Number.isFinite(d.arrearsFine)
+        ? { arrearsFine: Number(d.arrearsFine) }
+        : {}),
+      fineWaived: !!d.fineWaived,
+      waivedAmount: Number(d.waivedAmount) || 0,
+      waiveNote: String(d.waiveNote || ''),
+      paid: !!d.paid,
+      covers: Array.isArray(d.covers) ? (d.covers as unknown[]).filter(isValidIso) : [],
+      collector: String(d.collector || ''),
+      note: String(d.note || ''),
+      updatedAtMs: toTimestampMs(d.updatedAt),
+    };
   }
 
   return { config, member, entries };
 }
 
-/** Strictly isolated read-only load for a linked customer/member (parallelized) */
+/** Strictly isolated read-only load for a linked customer/member (parallelized + paginated) */
 export async function loadMemberPortalData(memberId: string): Promise<{
   config: SamityConfig;
   member: MemberRecord;
   entries: Record<string, WeeklyEntryRecord>;
 }> {
-  const [cfgSnap, memSnap, entriesSnap] = await Promise.all([
-    getDoc(doc(db, 'samity', 'config')).catch((err) => {
-      handleFirestoreError(err, OperationType.GET, 'samity/config');
-      return null;
-    }),
-    getDoc(doc(db, 'members', memberId)).catch((err) => {
-      handleFirestoreError(err, OperationType.GET, `members/${memberId}`);
-      return null;
-    }),
-    getDocs(query(collection(db, 'members', memberId, 'entries'), limit(250))).catch((err) => {
-      handleFirestoreError(err, OperationType.LIST, `members/${memberId}/entries`);
-      return null;
-    }),
-  ]);
+  try {
+    const [cfgSnap, memSnap, entryDocs] = await Promise.all([
+      getDoc(doc(db, 'samity', 'config')),
+      getDoc(doc(db, 'members', memberId)),
+      fetchAllPaginated(
+        (cur, size = 300) =>
+          cur
+            ? query(collection(db, 'members', memberId, 'entries'), startAfter(cur), limit(size))
+            : query(collection(db, 'members', memberId, 'entries'), limit(size)),
+        300,
+        20
+      ),
+    ]);
 
-  if (!memSnap || !memSnap.exists()) {
-    throw new Error('আপনার সদস্য হিসাবটি পাওয়া যায়নি।');
+    if (!memSnap.exists()) {
+      throw new Error('আপনার সদস্য হিসাবটি পাওয়া যায়নি।');
+    }
+    return parseMemberPortalDocs(cfgSnap, memSnap, entryDocs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `members/${memberId}`);
   }
-  return parseMemberPortalSnapshots(cfgSnap, memSnap, entriesSnap);
 }
 
 function requireUid(): string {
@@ -524,6 +599,8 @@ function requireUid(): string {
 
 export async function saveConfigDoc(config: SamityConfig): Promise<void> {
   const uid = requireUid();
+  const sharePriceHistory = sanitizeRateHistory(config.sharePriceHistory);
+  const fineHistory = sanitizeRateHistory(config.fineHistory);
   const payload = {
     name: config.name.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
     address: config.address.trim().slice(0, SCHEMA_LIMITS.ADDRESS_MAX),
@@ -533,6 +610,8 @@ export async function saveConfigDoc(config: SamityConfig): Promise<void> {
     finePerWeek: Math.max(0, round2(config.finePerWeek)),
     chargePerThousand: Math.max(0, round2(config.chargePerThousand)),
     startIso: isValidIso(config.startIso) ? config.startIso : DEFAULT_CONFIG.startIso,
+    ...(sharePriceHistory ? { sharePriceHistory } : {}),
+    ...(fineHistory ? { fineHistory } : {}),
     updatedAt: serverTimestamp(),
     updatedBy: uid,
   };
@@ -592,6 +671,22 @@ export async function upsertMemberDoc(
   const normalizedEmail = member.linkedEmail.trim().toLowerCase().slice(0, SCHEMA_LIMITS.EMAIL_MAX);
   const prevEmail = previousLinkedEmail.trim().toLowerCase();
 
+  // Prevent hijacking another member's portal email
+  if (normalizedEmail) {
+    const portalKey = emailToKey(normalizedEmail);
+    const existingPortal = await getDoc(doc(db, 'memberPortal', portalKey));
+    if (existingPortal.exists()) {
+      const existingMid = String(existingPortal.data()?.memberId || '');
+      if (existingMid && existingMid !== mid) {
+        throw new Error(`এই ইমেইল (${normalizedEmail}) ইতিমধ্যেই অন্য সদস্যের (${existingMid}) সাথে যুক্ত আছে।`);
+      }
+    }
+  }
+
+  const ledgerPage = member.ledgerPage
+    ? member.ledgerPage.trim().slice(0, SCHEMA_LIMITS.LEDGER_PAGE_MAX)
+    : undefined;
+
   try {
     if (isUpdate) {
       await updateDoc(ref, {
@@ -603,6 +698,7 @@ export async function upsertMemberDoc(
         joinedIso: isValidIso(member.joinedIso) ? member.joinedIso : DEFAULT_CONFIG.startIso,
         currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(member.currentShares))),
         shareHistory: sanitizeShareHistory(member),
+        ...(ledgerPage ? { ledgerPage } : {}),
         inactive: !!member.inactive,
         updatedAt: serverTimestamp(),
       });
@@ -618,6 +714,7 @@ export async function upsertMemberDoc(
         joinedIso: isValidIso(member.joinedIso) ? member.joinedIso : DEFAULT_CONFIG.startIso,
         currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(member.currentShares))),
         shareHistory: sanitizeShareHistory(member),
+        ...(ledgerPage ? { ledgerPage } : {}),
         inactive: !!member.inactive,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -662,6 +759,43 @@ export async function upsertMemberDoc(
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `memberPortal/${portalKey}`);
+    }
+  }
+}
+
+/** Atomic batch insert for adding multiple new members at once (no partial Promise.all failures) */
+export async function bulkAddMembersToFirestore(members: MemberRecord[]): Promise<void> {
+  const uid = requireUid();
+  const CHUNK = 300;
+  for (let i = 0; i < members.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const m of members.slice(i, i + CHUNK)) {
+      const mid = memberDocId(m.id);
+      const ledgerPage = m.ledgerPage
+        ? m.ledgerPage.trim().slice(0, SCHEMA_LIMITS.LEDGER_PAGE_MAX)
+        : undefined;
+      batch.set(doc(db, 'members', mid), {
+        id: Math.round(m.id),
+        code: String(Math.round(m.id)).padStart(2, '0'),
+        name: m.name.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+        guardian: m.guardian.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+        phone: m.phone.trim().slice(0, SCHEMA_LIMITS.PHONE_MAX),
+        address: m.address.trim().slice(0, SCHEMA_LIMITS.ADDRESS_MAX),
+        linkedEmail: m.linkedEmail.trim().toLowerCase().slice(0, SCHEMA_LIMITS.EMAIL_MAX),
+        joinedIso: isValidIso(m.joinedIso) ? m.joinedIso : DEFAULT_CONFIG.startIso,
+        currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(m.currentShares))),
+        shareHistory: sanitizeShareHistory(m),
+        ...(ledgerPage ? { ledgerPage } : {}),
+        inactive: !!m.inactive,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: uid,
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'members (bulk add)');
     }
   }
 }
@@ -716,7 +850,11 @@ export async function batchSaveWeeklyEntries(
     const batch = writeBatch(db);
     for (const item of slice) {
       const ref = doc(db, 'members', memberDocId(item.memberIdNum), 'entries', item.entry.iso);
-      batch.set(ref, sanitizeWeeklyEntryPayload(item.entry, uid));
+      if (isWeeklyEntryEmpty(item.entry)) {
+        batch.delete(ref);
+      } else {
+        batch.set(ref, sanitizeWeeklyEntryPayload(item.entry, uid));
+      }
     }
     try {
       await batch.commit();
@@ -800,7 +938,11 @@ export async function addAuditLogDoc(
   }
 }
 
-/** Batch import parsed legacy backup into Firestore */
+/**
+ * Batch import parsed legacy backup into Firestore (Admin only for full replace).
+ * Preserves immutable createdAt/createdBy for existing docs so rules never reject re-imports,
+ * and keeps memberPortal links synchronized with linkedEmail.
+ */
 export async function importBackupToFirestore(
   members: MemberRecord[],
   entriesByMember: Record<string, Record<string, WeeklyEntryRecord>>,
@@ -810,22 +952,46 @@ export async function importBackupToFirestore(
 ): Promise<void> {
   const uid = requireUid();
 
-  // Save updated startIso in config (Admin only, skip silently if officer)
-  try {
-    await saveConfigDoc({ ...currentConfig, startIso });
-  } catch {
-    // Officer may not have admin config permission
-  }
+  // Save updated startIso in config (Admin only)
+  await saveConfigDoc({ ...currentConfig, startIso });
 
-  // Members in batches
+  // Fetch existing member & cash entry doc IDs so updates preserve immutable createdAt / createdBy
+  const [existingMemDocs, existingExpDocs, existingPortalDocs] = await Promise.all([
+    fetchAllPaginated(
+      (cur, size = 500) =>
+        cur ? query(collection(db, 'members'), startAfter(cur), limit(size)) : query(collection(db, 'members'), limit(size)),
+      500,
+      20
+    ),
+    fetchAllPaginated(
+      (cur, size = 500) =>
+        cur ? query(collection(db, 'expenses'), startAfter(cur), limit(size)) : query(collection(db, 'expenses'), limit(size)),
+      500,
+      40
+    ),
+    fetchAllPaginated(
+      (cur, size = 500) =>
+        cur ? query(collection(db, 'memberPortal'), startAfter(cur), limit(size)) : query(collection(db, 'memberPortal'), limit(size)),
+      500,
+      20
+    ),
+  ]);
+  const existingMemMap = new Map(existingMemDocs.map((d) => [d.id, d.data()]));
+  const existingExpMap = new Map(existingExpDocs.map((d) => [d.id, d.data()]));
+  const existingPortalMap = new Map(existingPortalDocs.map((d) => [d.id, d.data()]));
+
+  // Members in batches (preserve createdAt/createdBy on existing docs)
   const memChunk = 300;
   for (let i = 0; i < members.length; i += memChunk) {
     const batch = writeBatch(db);
     for (const m of members.slice(i, i + memChunk)) {
       const mid = memberDocId(m.id);
-      batch.set(doc(db, 'members', mid), {
-        id: Math.round(m.id),
-        code: String(Math.round(m.id)).padStart(2, '0'),
+      const ref = doc(db, 'members', mid);
+      const existing = existingMemMap.get(mid);
+      const ledgerPage = m.ledgerPage
+        ? m.ledgerPage.trim().slice(0, SCHEMA_LIMITS.LEDGER_PAGE_MAX)
+        : undefined;
+      const baseFields = {
         name: m.name.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
         guardian: m.guardian.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
         phone: m.phone.trim().slice(0, SCHEMA_LIMITS.PHONE_MAX),
@@ -834,16 +1000,77 @@ export async function importBackupToFirestore(
         joinedIso: isValidIso(m.joinedIso) ? m.joinedIso : startIso,
         currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(m.currentShares))),
         shareHistory: sanitizeShareHistory(m),
+        ...(ledgerPage ? { ledgerPage } : {}),
         inactive: !!m.inactive,
-        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-        createdBy: uid,
-      });
+      };
+      if (existing) {
+        batch.update(ref, baseFields);
+      } else {
+        batch.set(ref, {
+          id: Math.round(m.id),
+          code: String(Math.round(m.id)).padStart(2, '0'),
+          ...baseFields,
+          createdAt: serverTimestamp(),
+          createdBy: uid,
+        });
+      }
     }
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'members (backup import)');
+    }
   }
 
-  // Entries in batches
+  // Sync memberPortal links for imported members
+  const desiredPortalKeys = new Set<string>();
+  const portalItems: { key: string; email: string; memberId: string; memberName: string; active: boolean }[] = [];
+  for (const m of members) {
+    const email = m.linkedEmail.trim().toLowerCase();
+    if (!email) continue;
+    const key = emailToKey(email);
+    if (desiredPortalKeys.has(key)) continue;
+    desiredPortalKeys.add(key);
+    portalItems.push({
+      key,
+      email,
+      memberId: memberDocId(m.id),
+      memberName: m.name.trim().slice(0, SCHEMA_LIMITS.NAME_MAX),
+      active: !m.inactive,
+    });
+  }
+  for (let i = 0; i < portalItems.length; i += memChunk) {
+    const batch = writeBatch(db);
+    for (const p of portalItems.slice(i, i + memChunk)) {
+      const ref = doc(db, 'memberPortal', p.key);
+      if (existingPortalMap.has(p.key)) {
+        batch.update(ref, {
+          memberId: p.memberId,
+          memberName: p.memberName,
+          active: p.active,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+      } else {
+        batch.set(ref, {
+          email: p.email,
+          memberId: p.memberId,
+          memberName: p.memberName,
+          active: p.active,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'memberPortal (backup import)');
+    }
+  }
+
+  // Entries in batches (empty entries are deleted automatically)
   const entryItems: { memberIdNum: number; entry: WeeklyEntryRecord }[] = [];
   for (const key of Object.keys(entriesByMember)) {
     const midNum = Number(key.replace(/^m/, ''));
@@ -854,33 +1081,49 @@ export async function importBackupToFirestore(
   }
   await batchSaveWeeklyEntries(entryItems);
 
-  // Cash entries in batches
+  // Cash entries in batches (preserve createdAt/createdBy on existing docs)
   for (let i = 0; i < cashEntries.length; i += memChunk) {
     const batch = writeBatch(db);
     for (const c of cashEntries.slice(i, i + memChunk)) {
-      batch.set(doc(db, 'expenses', c.id), {
-        id: c.id,
+      const ref = doc(db, 'expenses', c.id);
+      const baseCash = {
         type: c.type,
         title: c.title.trim().slice(0, 200),
         amount: round2(Math.max(1, c.amount)),
         dateIso: c.dateIso,
         collector: c.collector.trim().slice(0, 80),
         note: c.note.trim().slice(0, SCHEMA_LIMITS.NOTE_MAX),
-        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-        createdBy: uid,
-      });
+      };
+      if (existingExpMap.has(c.id)) {
+        batch.update(ref, baseCash);
+      } else {
+        batch.set(ref, {
+          id: c.id,
+          ...baseCash,
+          createdAt: serverTimestamp(),
+          createdBy: uid,
+        });
+      }
     }
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'expenses (backup import)');
+    }
   }
 }
 
-/** Batch load the official 102-member roster and 2026-11-20 start date into Firestore */
+/**
+ * Safely load the official 102-member roster and 2026-11-20 start date into Firestore.
+ * NEVER overwrites existing members' PII (linkedEmail, phone, guardian, address, shareHistory, inactive)!
+ * Only inserts missing members and preserves createdAt/createdBy on existing docs.
+ */
 export async function importOfficialMembersToFirestore(
   members: MemberRecord[],
   startIso: string,
   currentConfig: SamityConfig
-): Promise<void> {
+): Promise<{ added: number; skipped: number }> {
   const uid = requireUid();
 
   try {
@@ -889,11 +1132,23 @@ export async function importOfficialMembersToFirestore(
     // Non-admin officers may not update samity/config
   }
 
+  const existingDocs = await fetchAllPaginated(
+    (cur, size = 500) =>
+      cur ? query(collection(db, 'members'), startAfter(cur), limit(size)) : query(collection(db, 'members'), limit(size)),
+    500,
+    20
+  );
+  const existingIds = new Set(existingDocs.map((d) => d.id));
+
+  const missingMembers = members.filter((m) => !existingIds.has(memberDocId(m.id)));
   const chunk = 200;
-  for (let i = 0; i < members.length; i += chunk) {
+  for (let i = 0; i < missingMembers.length; i += chunk) {
     const batch = writeBatch(db);
-    for (const m of members.slice(i, i + chunk)) {
+    for (const m of missingMembers.slice(i, i + chunk)) {
       const mid = memberDocId(m.id);
+      const ledgerPage = m.ledgerPage
+        ? m.ledgerPage.trim().slice(0, SCHEMA_LIMITS.LEDGER_PAGE_MAX)
+        : undefined;
       batch.set(doc(db, 'members', mid), {
         id: Math.round(m.id),
         code: String(Math.round(m.id)).padStart(2, '0'),
@@ -905,6 +1160,7 @@ export async function importOfficialMembersToFirestore(
         joinedIso: isValidIso(m.joinedIso) ? m.joinedIso : startIso,
         currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(m.currentShares))),
         shareHistory: sanitizeShareHistory(m),
+        ...(ledgerPage ? { ledgerPage } : {}),
         inactive: !!m.inactive,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -917,6 +1173,7 @@ export async function importOfficialMembersToFirestore(
       handleFirestoreError(err, OperationType.WRITE, 'members (official 102 batch)');
     }
   }
+  return { added: missingMembers.length, skipped: members.length - missingMembers.length };
 }
 
 /** Submit a self-registration approval request for a mobile/email password account */

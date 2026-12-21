@@ -265,3 +265,146 @@ test('weekly report, monthly report, arrears watchlist, and fast balance sum are
   assert.equal(bal1.totalSavings, 350);
   assert.equal(bal1.loanBalance, 700);
 });
+
+test('paying arrears preserves arrears fine even when current week fine is waived, and waiving own week never wipes arrears fine', () => {
+  const m = makeMember(1, 2, '2026-11-06');
+  const entries: Record<string, any> = {};
+
+  // Current week 3 (2026-11-20) has its OWN fine waived
+  entries['2026-11-20'] = buildIndividualFineWaiveEntry(null, '2026-11-20', 10, 10, 'এই সপ্তাহ মাফ', 'সভাপতি');
+
+  // Tick week 3 while explicitly collecting 2 unpaid arrears weeks (each with 10 BDT fine)
+  const ticked = buildSingleTickEntry(m, entries, '2026-11-20', TEST_CONFIG, 'সভাপতি', ['2026-11-06', '2026-11-13']);
+  entries['2026-11-20'] = ticked;
+
+  assert.equal(ticked.savings, 600); // 200 (w3) + 200 (w1) + 200 (w2)
+  assert.equal(ticked.arrearsFine, 20); // 10 (w1) + 10 (w2)
+  assert.equal(ticked.fine, 20); // Own fine waived (0) + arrears fine (20) = 20 (NOT 0!)
+
+  // Week 3 status should NOT treat arrears fine (20) as week 3's own baseFine!
+  const stAfter = computeMemberWeekStatus(m, entries, '2026-11-20', TEST_CONFIG, '2026-11-20');
+  assert.equal(stAfter.arrearsFinePaid, 20);
+  assert.equal(stAfter.netFine, 0); // Own fine is 0 because it was waived
+
+  // Now test paying week 3 WITHOUT prior waiver when week 3 also has 10 own fine + 20 arrears fine
+  const entries2: Record<string, any> = {
+    '2026-11-20': {
+      iso: '2026-11-20', savings: 600, withdraw: 0, loanOut: 0, loanIn: 0,
+      charge: 0, fine: 30, arrearsFine: 20, fineWaived: false, waivedAmount: 0, waiveNote: '',
+      paid: true, covers: ['2026-11-06', '2026-11-13'], collector: 'ক্যাশিয়ার', note: '',
+    },
+  };
+  const st2 = computeMemberWeekStatus(m, entries2, '2026-11-20', TEST_CONFIG, '2026-11-20');
+  assert.equal(st2.baseFine, 10); // Own fine ONLY, NOT 30!
+  assert.equal(st2.arrearsFinePaid, 20);
+
+  // Waiving week 3's own fine (10) keeps arrears fine (20) intact!
+  const waivedOwn = buildIndividualFineWaiveEntry(
+    entries2['2026-11-20'], '2026-11-20', st2.baseFine, 10, 'মওকুফ', 'সভাপতি', st2.arrearsFinePaid
+  );
+  assert.equal(waivedOwn.fineWaived, true);
+  assert.equal(waivedOwn.waivedAmount, 10);
+  assert.equal(waivedOwn.fine, 20);
+  assert.equal(waivedOwn.arrearsFine, 20);
+});
+
+test('weekly report never counts already-paid fine as due', () => {
+  const m1 = makeMember(1, 1, '2026-11-06');
+  const state: SamityState = {
+    config: { ...TEST_CONFIG, finePerWeek: 10 },
+    officers: [],
+    members: [m1],
+    entriesByMember: {
+      m001: {
+        '2026-11-06': {
+          iso: '2026-11-06', savings: 100, withdraw: 0, loanOut: 0, loanIn: 0,
+          charge: 0, fine: 10, arrearsFine: 0, fineWaived: false, waivedAmount: 0, waiveNote: '',
+          paid: true, covers: [], collector: 'ক্যাশিয়ার', note: '',
+        },
+      },
+    },
+    cashEntries: [],
+    auditLogs: [],
+  };
+  const rep = computeWeeklyReport(state, '2026-11-06');
+  assert.equal(rep.fineIn, 10);
+  assert.equal(rep.totalFineDue, 0); // Paid fine is NOT due!
+});
+
+test('recordedCashBalance is unaffected when a member becomes inactive', () => {
+  const m1 = makeMember(1, 5, '2026-11-06');
+  const stateActive: SamityState = {
+    config: TEST_CONFIG,
+    officers: [],
+    members: [m1],
+    entriesByMember: {
+      m001: {
+        '2026-11-06': {
+          iso: '2026-11-06', savings: 500, withdraw: 0, loanOut: 0, loanIn: 0,
+          charge: 0, fine: 0, fineWaived: false, waivedAmount: 0, waiveNote: '',
+          paid: true, covers: [], collector: 'ক্যাশিয়ার', note: '',
+        },
+      },
+    },
+    cashEntries: [],
+    auditLogs: [],
+  };
+  const stateInactive: SamityState = {
+    ...stateActive,
+    members: [{ ...m1, inactive: true }],
+  };
+  const activeSum = computeCooperativeSummary(stateActive);
+  const inactiveSum = computeCooperativeSummary(stateInactive);
+  assert.equal(activeSum.recordedCashBalance, 500);
+  assert.equal(inactiveSum.recordedCashBalance, 500); // Unchanged!
+  assert.equal(activeSum.shareCapital, 500);
+  assert.equal(inactiveSum.shareCapital, 0);
+});
+
+test('effective-dated sharePriceHistory and fineHistory preserve past week dues', async () => {
+  const { upsertRateHistory, getSharePriceForWeek, getFineForWeek } = await import('./samityMath');
+  const cfg: SamityConfig = {
+    ...TEST_CONFIG,
+    sharePrice: 200,
+    finePerWeek: 20,
+    sharePriceHistory: upsertRateHistory(undefined, 100, '2026-11-06', '2026-11-20', 200, 'নতুন হার'),
+    fineHistory: upsertRateHistory(undefined, 10, '2026-11-06', '2026-11-20', 20, 'জরিমানা বৃদ্ধি'),
+  };
+  assert.equal(getSharePriceForWeek(cfg, '2026-11-06'), 100);
+  assert.equal(getSharePriceForWeek(cfg, '2026-11-13'), 100);
+  assert.equal(getSharePriceForWeek(cfg, '2026-11-20'), 200);
+  assert.equal(getFineForWeek(cfg, '2026-11-06'), 10);
+  assert.equal(getFineForWeek(cfg, '2026-11-20'), 20);
+
+  const m = makeMember(1, 2, '2026-11-06');
+  const st = computeMemberWeekStatus(m, {}, '2026-11-20', cfg, '2026-11-20');
+  assert.equal(st.weeklyDue, 400); // 2 * 200
+  assert.equal(st.unpaidPreviousWeeks[0].savingsDue, 200); // 2 * 100 (preserved!)
+  assert.equal(st.unpaidPreviousWeeks[0].baseFine, 10); // old fine (preserved!)
+});
+
+test('csvCell preserves negative numbers, isValidBdPhone accepts +880, calendar extends past 2029, and ledger page survives share edit', async () => {
+  const { ALL_FRIDAYS, isValidBdPhone } = await import('./samityMath');
+  const { getMemberLedgerPage } = await import('./chorkiMembers');
+
+  assert.equal(csvCell(-500), '"-500"');
+  assert.equal(csvCell('-125.50'), '"-125.50"');
+  assert.equal(csvCell('=cmd()'), '"\'=cmd()"');
+
+  assert.equal(isValidBdPhone('01712345678'), true);
+  assert.equal(isValidBdPhone('+8801712345678'), true);
+  assert.equal(isValidBdPhone('8801712345678'), true);
+  assert.equal(isValidBdPhone('+৮৮০১৭১২৩৪৫৬৭৮'), true);
+  assert.equal(isValidBdPhone('12345'), false);
+
+  const lastFriday = ALL_FRIDAYS[ALL_FRIDAYS.length - 1].iso;
+  assert.ok(lastFriday >= '2035-12-01', `expected calendar past 2035, got ${lastFriday}`);
+
+  const m: MemberRecord = {
+    ...makeMember(1, 5, '2026-11-20'),
+    shareHistory: [{ effectiveFrom: '2026-11-20', shares: 5, note: 'খতিয়ান পৃষ্ঠা ২–৩' }],
+  };
+  const updatedHist = upsertShareHistory(m, '2026-11-20', 8, 'শেয়ার পরিবর্তন');
+  assert.equal(getMemberLedgerPage({ ...m, shareHistory: updatedHist }), '২–৩');
+});
+

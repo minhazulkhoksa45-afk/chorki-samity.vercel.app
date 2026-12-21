@@ -271,13 +271,13 @@ export function DashboardView({
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-[#cfe0d6] text-sm font-medium">
             <Wallet className="w-4 h-4" />
-            <span>হাতে নগদ তহবিল (মোট ক্যাশ ব্যালেন্স)</span>
+            <span>রেকর্ডকৃত নগদ তহবিল (আসল জমা-খরচ)</span>
           </div>
           <p className="text-4xl font-bold tabular-nums-bn tracking-tight">
-            {formatBnMoney(summary.cashInHand)}
+            {formatBnMoney(summary.recordedCashBalance)}
           </p>
           <p className="text-xs text-[#cfe0d6] tabular-nums-bn">
-            শেয়ার মূলধন {formatBnMoney(summary.shareCapital)} · নিট সঞ্চয় {formatBnMoney(summary.netSavings)} · চলমান ঋণ {formatBnMoney(summary.loanBalance)}
+            শেয়ার মূলধনসহ সম্ভাব্য মোট {formatBnMoney(summary.cashInHand)} (শেয়ার {formatBnMoney(summary.shareCapital)}) · নিট সঞ্চয় {formatBnMoney(summary.netSavings)} · চলমান ঋণ {formatBnMoney(summary.loanBalance)}
           </p>
         </div>
 

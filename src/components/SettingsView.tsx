@@ -24,9 +24,11 @@ import {
   formatBnMoney,
   formatIsoToBnDate,
   isValidEmail,
+  latestFridayIso,
   parseLegacyBackupJson,
   toBnDigits,
   todayIso,
+  upsertRateHistory,
 } from '../domain/samityMath';
 import { createLocalId } from '../firebase/repository';
 import { ConfirmOptions } from './ConfirmDialog';
@@ -58,12 +60,12 @@ export function SettingsView({
   isAdmin: boolean;
   isDemo: boolean;
   collectorName: string;
-  onSaveConfig: (config: SamityConfig) => Promise<void>;
-  onSaveOfficer: (officer: OfficerRecord, isUpdate: boolean) => Promise<void>;
-  onDeleteOfficer: (email: string) => Promise<void>;
-  onSaveCashEntry: (entry: CashEntryRecord, isUpdate: boolean) => Promise<void>;
-  onDeleteCashEntry: (id: string) => Promise<void>;
-  onImportBackup: (parsed: ReturnType<typeof parseLegacyBackupJson>) => Promise<void>;
+  onSaveConfig: (config: SamityConfig) => Promise<boolean>;
+  onSaveOfficer: (officer: OfficerRecord, isUpdate: boolean) => Promise<boolean>;
+  onDeleteOfficer: (email: string) => Promise<boolean>;
+  onSaveCashEntry: (entry: CashEntryRecord, isUpdate: boolean) => Promise<boolean>;
+  onDeleteCashEntry: (id: string) => Promise<boolean>;
+  onImportBackup: (parsed: ReturnType<typeof parseLegacyBackupJson>) => Promise<boolean>;
   onLoadOfficialMembers: () => void;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
@@ -87,7 +89,7 @@ export function SettingsView({
     role: 'ক্যাশিয়ার' as OfficerRole,
   });
 
-  // Cooperative rules form
+  // Cooperative rules form (synced when state.config updates after backup restore or roster load)
   const [rulesForm, setRulesForm] = useState({
     name: state.config.name,
     address: state.config.address,
@@ -98,6 +100,20 @@ export function SettingsView({
     chargePerThousand: String(state.config.chargePerThousand),
     startIso: state.config.startIso,
   });
+  const [rateEffectiveFrom, setRateEffectiveFrom] = useState<string>(() => latestFridayIso());
+
+  React.useEffect(() => {
+    setRulesForm({
+      name: state.config.name,
+      address: state.config.address,
+      established: state.config.established,
+      sharePrice: String(state.config.sharePrice),
+      maxShares: String(state.config.maxShares),
+      finePerWeek: String(state.config.finePerWeek),
+      chargePerThousand: String(state.config.chargePerThousand),
+      startIso: state.config.startIso,
+    });
+  }, [state.config]);
 
   const handleAddCash = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,8 +132,9 @@ export function SettingsView({
       collector: collectorName,
       note: cashForm.note.trim().slice(0, 240),
     };
+    const ok = await onSaveCashEntry(record, false);
+    if (!ok) return;
     setCashForm({ ...cashForm, title: '', amount: '', note: '' });
-    await onSaveCashEntry(record, false);
     onNotify(`${cashForm.type === 'income' ? 'আয়' : 'খরচ'} নথিভুক্ত হয়েছে।`);
   };
 
@@ -134,24 +151,54 @@ export function SettingsView({
       return;
     }
     const exists = state.officers.some((o) => o.email.toLowerCase() === email);
+    const ok = await onSaveOfficer({ email, name, role: officerForm.role, active: true }, exists);
+    if (!ok) return;
     setOfficerForm({ email: '', name: '', role: 'ক্যাশিয়ার' });
-    await onSaveOfficer({ email, name, role: officerForm.role, active: true }, exists);
     onNotify(`${name} (${officerForm.role}) সংরক্ষিত হয়েছে।`);
   };
 
   const handleSaveRules = async (e: React.FormEvent) => {
     e.preventDefault();
+    const nextSharePrice = Math.max(10, clampNonNeg(rulesForm.sharePrice));
+    const nextFine = clampNonNeg(rulesForm.finePerWeek);
+    const effectiveIso = rateEffectiveFrom || latestFridayIso();
+    const nextSharePriceHistory =
+      nextSharePrice !== state.config.sharePrice
+        ? upsertRateHistory(
+            state.config.sharePriceHistory,
+            state.config.sharePrice,
+            state.config.startIso,
+            effectiveIso,
+            nextSharePrice,
+            'শেয়ার মূল্য পরিবর্তন'
+          )
+        : state.config.sharePriceHistory;
+    const nextFineHistory =
+      nextFine !== state.config.finePerWeek
+        ? upsertRateHistory(
+            state.config.fineHistory,
+            state.config.finePerWeek,
+            state.config.startIso,
+            effectiveIso,
+            nextFine,
+            'জরিমানার হার পরিবর্তন'
+          )
+        : state.config.fineHistory;
+
     const next: SamityConfig = {
       name: rulesForm.name.trim() || state.config.name,
       address: rulesForm.address.trim() || state.config.address,
       established: rulesForm.established.trim() || state.config.established,
-      sharePrice: Math.max(10, clampNonNeg(rulesForm.sharePrice)),
+      sharePrice: nextSharePrice,
       maxShares: Math.max(1, Math.min(500, Math.round(clampNonNeg(rulesForm.maxShares)))),
-      finePerWeek: clampNonNeg(rulesForm.finePerWeek),
+      finePerWeek: nextFine,
       chargePerThousand: clampNonNeg(rulesForm.chargePerThousand),
       startIso: rulesForm.startIso,
+      ...(nextSharePriceHistory ? { sharePriceHistory: nextSharePriceHistory } : {}),
+      ...(nextFineHistory ? { fineHistory: nextFineHistory } : {}),
     };
-    await onSaveConfig(next);
+    const ok = await onSaveConfig(next);
+    if (!ok) return;
     onNotify('সমিতির নিয়মাবলী হালনাগাদ হয়েছে।');
   };
 
@@ -182,7 +229,8 @@ export function SettingsView({
         description: `এই ফাইলে ${toBnDigits(parsed.members.length)} জন সদস্য, ${toBnDigits(parsed.cashEntries.length)}টি ক্যাশ এন্ট্রি এবং শুরুর তারিখ ${formatIsoToBnDate(parsed.startIso)} পাওয়া গেছে।\n\nএগুলো বর্তমান তালিকায় যুক্ত/হালনাগাদ হবে।`,
         confirmLabel: 'হ্যাঁ, ইমপোর্ট করুন',
         onConfirm: async () => {
-          await onImportBackup(parsed);
+          const ok = await onImportBackup(parsed);
+          if (!ok) return;
           onNotify(`${toBnDigits(parsed.members.length)} জন সদস্যের ব্যাকআপ সফলভাবে ইমপোর্ট হয়েছে।`);
         },
       });
@@ -604,6 +652,27 @@ export function SettingsView({
                 className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm disabled:bg-[#f4f7f5]"
               />
             </div>
+            {isAdmin && (
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                  শেয়ার মূল্য / জরিমানা পরিবর্তনের কার্যকর শুক্রবার
+                </label>
+                <select
+                  value={rateEffectiveFrom}
+                  onChange={(e) => setRateEffectiveFrom(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
+                >
+                  {ALL_FRIDAYS.map((f) => (
+                    <option key={f.iso} value={f.iso}>
+                      #{f.bnSerial} — {f.bnDate}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#5d7065] mt-1">
+                  শেয়ারের দাম বা জরিমানা পরিবর্তন করলে কেবল এই শুক্রবার ও তার পরের সপ্তাহগুলোতেই নতুন হার প্রযোজ্য হবে — পুরোনো বকেয়ার হিসাব বদলাবে না।
+                </p>
+              </div>
+            )}
           </div>
 
           {isAdmin ? (
@@ -625,6 +694,7 @@ export function SettingsView({
           <Suspense fallback={<div className="bg-white border border-[#dde5df] rounded-xl p-5 text-sm text-[#54665c]">লোড হচ্ছে...</div>}>
             <GoogleDriveBackupCard
               state={state}
+              isAdmin={isAdmin}
               isDemo={isDemo}
               onImportBackup={onImportBackup}
               onRequestConfirm={onRequestConfirm}
@@ -652,21 +722,29 @@ export function SettingsView({
             <p className="text-sm text-[#4a5d52] leading-relaxed">
               আপনার আগের HTML অ্যাপের (v4/v5) JSON ব্যাকআপ ফাইল সরাসরি এখানে আপলোড করে সব সদস্য ও হিসাব নিয়ে আসতে পারবেন।
             </p>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleFileImport}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#c8d4cc] bg-[#f4f7f5] text-[#14211a] text-sm font-semibold hover:bg-[#e5ede7]"
-            >
-              <Upload className="w-4 h-4 text-[#0e5a36]" />
-              <span>JSON ফাইল নির্বাচন করুন</span>
-            </button>
+            {isAdmin ? (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleFileImport}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#c8d4cc] bg-[#f4f7f5] text-[#14211a] text-sm font-semibold hover:bg-[#e5ede7]"
+                >
+                  <Upload className="w-4 h-4 text-[#0e5a36]" />
+                  <span>JSON ফাইল নির্বাচন করুন</span>
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-[#8a6706] bg-[#fcf5e0] p-3 rounded-lg">
+                শুধুমাত্র প্রধান অ্যাডমিন ব্যাকআপ ফাইল ইমপোর্ট করতে পারেন।
+              </p>
+            )}
           </div>
 
           <div className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-3 md:col-span-2">
