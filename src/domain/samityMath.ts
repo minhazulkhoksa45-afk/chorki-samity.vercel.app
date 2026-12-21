@@ -232,6 +232,27 @@ export function latestFridayIso(referenceIso?: string): string {
 }
 
 /**
+ * Return a compact window of Fridays for dropdown selectors (instead of all 478+ options through 2035),
+ * always including startIso and selectedIso so active selections never disappear.
+ */
+export function getVisibleFridayOptions(
+  startIso?: string,
+  selectedIso?: string,
+  futureWeeks = 26
+): FridayInfo[] {
+  const now = new Date();
+  const futureDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + futureWeeks * 7);
+  let maxIso = `${futureDate.getFullYear()}-${pad2(futureDate.getMonth() + 1)}-${pad2(futureDate.getDate())}`;
+  if (selectedIso && isValidIso(selectedIso) && selectedIso > maxIso) {
+    maxIso = selectedIso;
+  }
+  const minIso = startIso && isValidIso(startIso) ? startIso : ALL_FRIDAYS[0].iso;
+  const effectiveMin = selectedIso && isValidIso(selectedIso) && selectedIso < minIso ? selectedIso : minIso;
+  const sliced = ALL_FRIDAYS.filter((f) => f.iso >= effectiveMin && f.iso <= maxIso);
+  return sliced.length > 0 ? sliced : ALL_FRIDAYS.slice(0, 52);
+}
+
+/**
  * Effective-dated share lookup:
  * Changing shares from a future Friday ONLY affects that Friday and later weeks,
  * never corrupting historical dues!
@@ -631,7 +652,8 @@ export function buildIndividualFineWaiveEntry(
 export function computeMemberLedger(
   member: MemberRecord,
   entries: Record<string, WeeklyEntryRecord> | undefined,
-  config: SamityConfig
+  config: SamityConfig,
+  maxIso?: string
 ): MemberLedgerSummary {
   const memberEntries = entries || {};
   const paidMap = buildMemberPaidMap(memberEntries);
@@ -648,6 +670,7 @@ export function computeMemberLedger(
   let paidWeeksCount = 0;
 
   for (const f of ALL_FRIDAYS) {
+    if (maxIso && f.iso > maxIso) break;
     const r = memberEntries[f.iso] || null;
     const sharesOnWeek = getSharesForWeek(member, f.iso);
     const weeklyDue = round2(sharesOnWeek * getSharePriceForWeek(config, f.iso));

@@ -8,6 +8,7 @@ import {
   formatBnMoney,
   FRI_BY_ISO,
   getSharesForWeek,
+  getVisibleFridayOptions,
   memberDocId,
   round2,
   toBnDigits,
@@ -26,28 +27,20 @@ export function KhotiyanView({
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const fridayInfo = FRI_BY_ISO[selectedFridayIso] || ALL_FRIDAYS[0];
+  const fridayOptions = useMemo(
+    () => getVisibleFridayOptions(state.config.startIso, selectedFridayIso),
+    [state.config.startIso, selectedFridayIso]
+  );
 
   const reportRows = useMemo(() => {
     return state.members
       .filter((m) => !m.inactive)
       .map((member) => {
         const entries = state.entriesByMember[memberDocId(member.id)] || {};
-        const ledger = computeMemberLedger(member, entries, state.config);
+        const ledger = computeMemberLedger(member, entries, state.config, selectedFridayIso);
         const shares = getSharesForWeek(member, selectedFridayIso);
-        const weekRow = ledger.rows.find((r) => r.iso === selectedFridayIso);
-        let savingsTill = 0;
-        let loanTill = 0;
-        let chargeTill = 0;
-        let fineTill = 0;
-        let waivedTill = 0;
-        for (const r of ledger.rows) {
-          if (r.iso > selectedFridayIso) break;
-          savingsTill = r.cumSavings;
-          loanTill = r.loanBalance;
-          chargeTill = r.cumCharge;
-          fineTill = r.cumFine;
-          waivedTill += r.waivedAmount;
-        }
+        const lastRow = ledger.rows[ledger.rows.length - 1];
+        const weekRow = lastRow?.iso === selectedFridayIso ? lastRow : ledger.rows.find((r) => r.iso === selectedFridayIso);
         return {
           member,
           shares,
@@ -57,11 +50,11 @@ export function KhotiyanView({
           weekCharge: weekRow?.charge || 0,
           weekFine: weekRow?.fine || 0,
           paid: !!(weekRow?.paid || weekRow?.coveredByIso),
-          savingsTill: round2(savingsTill),
-          loanTill: round2(loanTill),
-          chargeTill: round2(chargeTill),
-          fineTill: round2(fineTill),
-          waivedTill: round2(waivedTill),
+          savingsTill: round2(ledger.totalSavings),
+          loanTill: round2(ledger.loanBalance),
+          chargeTill: round2(ledger.totalCharge),
+          fineTill: round2(ledger.totalFine),
+          waivedTill: round2(ledger.totalWaived),
         };
       });
   }, [state, selectedFridayIso]);
@@ -161,7 +154,7 @@ export function KhotiyanView({
             onChange={(e) => onSelectFriday(e.target.value)}
             className="h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
           >
-            {ALL_FRIDAYS.map((f) => (
+            {fridayOptions.map((f) => (
               <option key={f.iso} value={f.iso}>
                 সপ্তাহ #{f.bnSerial} — {f.bnDate}
               </option>

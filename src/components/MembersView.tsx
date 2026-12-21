@@ -27,6 +27,7 @@ import {
   formatIsoToBnDate,
   fromBnDigits,
   getLatestShares,
+  getVisibleFridayOptions,
   isValidEmail,
   memberDocId,
   memberMatchesQuery,
@@ -464,7 +465,7 @@ export function MembersView({
                 onChange={(e) => setShareChangeDate(e.target.value)}
                 className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
               >
-                {ALL_FRIDAYS.map((f) => (
+                {getVisibleFridayOptions(state.config.startIso, shareChangeDate, 52).map((f) => (
                   <option key={f.iso} value={f.iso}>
                     #{f.bnSerial} — {f.bnDate}
                   </option>
@@ -909,7 +910,7 @@ function MemberFormModal({
                 onChange={(e) => onChange({ ...form, joinedIso: e.target.value })}
                 className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
               >
-                {ALL_FRIDAYS.map((f) => (
+                {getVisibleFridayOptions(undefined, form.joinedIso, 52).map((f) => (
                   <option key={f.iso} value={f.iso}>
                     #{f.bnSerial} — {f.bnDate}
                   </option>

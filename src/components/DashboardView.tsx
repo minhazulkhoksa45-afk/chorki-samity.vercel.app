@@ -23,6 +23,7 @@ import {
   csvCell,
   formatBnMoney,
   FRI_BY_ISO,
+  getVisibleFridayOptions,
   MONTH_LIST,
   toBnDigits,
 } from '../domain/samityMath';
@@ -55,14 +56,18 @@ export function DashboardView({
     setSelectedMonth(fridayInfo.monthKey);
   }, [fridayInfo.monthKey]);
 
+  const fridayOptions = useMemo(
+    () => getVisibleFridayOptions(state.config.startIso, fridayInfo.iso),
+    [state.config.startIso, fridayInfo.iso]
+  );
   const summary = useMemo(() => computeCooperativeSummary(state), [state]);
   const weekly = useMemo(
     () => computeWeeklyReport(state, fridayInfo.iso, true),
     [state, fridayInfo.iso]
   );
   const monthly = useMemo(
-    () => computeMonthlyReport(state, selectedMonth),
-    [state, selectedMonth]
+    () => (reportTab === 'monthly' ? computeMonthlyReport(state, selectedMonth) : null),
+    [reportTab, state, selectedMonth]
   );
   const watchlist = useMemo(
     () => computeArrearsWatchlist(state, fridayInfo.iso, 6),
@@ -96,6 +101,7 @@ export function DashboardView({
   };
 
   const exportMonthlyCsv = () => {
+    const monthlyReport = monthly || computeMonthlyReport(state, selectedMonth);
     const headers = [
       'সপ্তাহ',
       'তারিখ',
@@ -112,7 +118,7 @@ export function DashboardView({
       'নিট প্রবাহ',
     ];
     const lines = [headers.map(csvCell).join(',')];
-    for (const w of monthly.weeks) {
+    for (const w of monthlyReport.weeks) {
       lines.push(
         [
           w.bnSerial,
@@ -136,18 +142,18 @@ export function DashboardView({
     lines.push(
       [
         'সর্বমোট',
-        monthly.monthLabel,
+        monthlyReport.monthLabel,
         '',
-        monthly.activeCount,
-        monthly.avgCollectionPercent,
-        monthly.savingsIn,
-        monthly.withdrawOut,
-        monthly.loanOut,
-        monthly.loanIn,
-        monthly.chargeIn,
-        monthly.fineIn,
-        monthly.fineWaived,
-        monthly.netCashFlow,
+        monthlyReport.activeCount,
+        monthlyReport.avgCollectionPercent,
+        monthlyReport.savingsIn,
+        monthlyReport.withdrawOut,
+        monthlyReport.loanOut,
+        monthlyReport.loanIn,
+        monthlyReport.chargeIn,
+        monthlyReport.fineIn,
+        monthlyReport.fineWaived,
+        monthlyReport.netCashFlow,
       ]
         .map(csvCell)
         .join(',')
@@ -159,7 +165,7 @@ export function DashboardView({
     a.download = `chorki-monthly-report-${selectedMonth}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onNotify?.(`${monthly.monthLabel} মাসের রিপোর্ট CSV ডাউনলোড হয়েছে।`);
+    onNotify?.(`${monthlyReport.monthLabel} মাসের রিপোর্ট CSV ডাউনলোড হয়েছে।`);
   };
 
   const exportWeeklyCsv = () => {
@@ -309,7 +315,7 @@ export function DashboardView({
           <p className="text-sm font-semibold mt-1">
             {reportTab === 'weekly'
               ? `সাপ্তাহিক রিপোর্ট — সপ্তাহ #${weekly.bnSerial} (${weekly.bnDate})`
-              : reportTab === 'monthly'
+              : reportTab === 'monthly' && monthly
                 ? `মাসিক রিপোর্ট — ${monthly.monthLabel}`
                 : 'সমিতির সর্বমোট আর্থিক সারসংক্ষেপ'}
           </p>
@@ -372,7 +378,7 @@ export function DashboardView({
                     onChange={(e) => onSelectFriday(e.target.value)}
                     className="h-9 px-2.5 text-xs sm:text-sm bg-white border-x border-[#e3eae5] focus:outline-none"
                   >
-                    {ALL_FRIDAYS.map((f) => (
+                    {fridayOptions.map((f) => (
                       <option key={f.iso} value={f.iso}>
                         সপ্তাহ #{f.bnSerial} — {f.bnDate}
                       </option>
@@ -535,7 +541,7 @@ export function DashboardView({
         )}
 
         {/* MONTHLY REPORT BODY */}
-        {reportTab === 'monthly' && (
+        {reportTab === 'monthly' && monthly && (
           <div className="p-5 space-y-5">
             {/* Monthly Headline KPIs */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

@@ -23,6 +23,7 @@ import {
   clampNonNeg,
   formatBnMoney,
   formatIsoToBnDate,
+  getVisibleFridayOptions,
   isValidEmail,
   latestFridayIso,
   parseLegacyBackupJson,
@@ -635,7 +636,7 @@ export function SettingsView({
                 onChange={(e) => setRulesForm((f) => ({ ...f, startIso: e.target.value }))}
                 className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm disabled:bg-[#f4f7f5]"
               >
-                {ALL_FRIDAYS.map((f) => (
+                {getVisibleFridayOptions(undefined, rulesForm.startIso, 26).map((f) => (
                   <option key={f.iso} value={f.iso}>
                     #{f.bnSerial} — {f.bnDate}
                   </option>
@@ -662,7 +663,7 @@ export function SettingsView({
                   onChange={(e) => setRateEffectiveFrom(e.target.value)}
                   className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
                 >
-                  {ALL_FRIDAYS.map((f) => (
+                  {getVisibleFridayOptions(state.config.startIso, rateEffectiveFrom, 52).map((f) => (
                     <option key={f.iso} value={f.iso}>
                       #{f.bnSerial} — {f.bnDate}
                     </option>
