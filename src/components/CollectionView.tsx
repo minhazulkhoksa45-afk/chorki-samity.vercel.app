@@ -29,6 +29,7 @@ import {
   computeMemberWeekStatus,
   formatBnMoney,
   formatIsoToBnDate,
+  formatWeekBnSerial,
   FRI_BY_ISO,
   memberDocId,
   memberMatchesQuery,
@@ -112,14 +113,24 @@ export function CollectionView({
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[];
   } | null>(null);
 
+  const activeFridays = useMemo(
+    () => ALL_FRIDAYS.filter((f) => f.iso >= state.config.startIso),
+    [state.config.startIso]
+  );
+  const activeMonths = useMemo(
+    () => MONTH_LIST.filter((m) => m.key >= state.config.startIso.slice(0, 7)),
+    [state.config.startIso]
+  );
+  const currentWeekBnSerial = formatWeekBnSerial(fridayInfo.iso, state.config.startIso);
+
   const monthFridays = useMemo(
-    () => ALL_FRIDAYS.filter((f) => f.monthKey === selectedMonth),
-    [selectedMonth]
+    () => activeFridays.filter((f) => f.monthKey === selectedMonth),
+    [activeFridays, selectedMonth]
   );
 
   const handleMonthChange = (newMonth: string) => {
     setSelectedMonth(newMonth);
-    const first = ALL_FRIDAYS.find((f) => f.monthKey === newMonth);
+    const first = activeFridays.find((f) => f.monthKey === newMonth);
     if (first) onSelectFriday(first.iso);
   };
 
@@ -190,12 +201,12 @@ export function CollectionView({
   }, [rows]);
 
   const currentFridayIndex = useMemo(
-    () => ALL_FRIDAYS.findIndex((f) => f.iso === selectedFridayIso),
-    [selectedFridayIso]
+    () => activeFridays.findIndex((f) => f.iso === selectedFridayIso),
+    [activeFridays, selectedFridayIso]
   );
 
   const stepFriday = (delta: number) => {
-    const next = ALL_FRIDAYS[currentFridayIndex + delta];
+    const next = activeFridays[currentFridayIndex + delta];
     if (next) onSelectFriday(next.iso);
   };
 
@@ -366,7 +377,7 @@ export function CollectionView({
 
     onRequestConfirm({
       title: 'একসাথে সবাইকে আদায় দেখাবেন?',
-      description: `আপনি কি শুধুমাত্র ${fridayInfo.bnDate} (#${fridayInfo.bnSerial}) তারিখে বাকি ${toBnDigits(targets.length)} জন সদস্যের এই সপ্তাহের নির্ধারিত সঞ্চয় পরিশোধিত হিসেবে চিহ্নিত করতে চান?\n\nপূর্বের কোনো বকেয়া সপ্তাহ এতে স্বয়ংক্রিয়ভাবে পরিশোধিত হবে না।`,
+      description: `আপনি কি শুধুমাত্র ${fridayInfo.bnDate} (#${currentWeekBnSerial}) তারিখে বাকি ${toBnDigits(targets.length)} জন সদস্যের এই সপ্তাহের নির্ধারিত সঞ্চয় পরিশোধিত হিসেবে চিহ্নিত করতে চান?\n\nপূর্বের কোনো বকেয়া সপ্তাহ এতে স্বয়ংক্রিয়ভাবে পরিশোধিত হবে না।`,
       confirmLabel: `হ্যাঁ, ${toBnDigits(targets.length)} জন আদায় দেখান`,
       onConfirm: async () => {
         const snapshot = targets.map((t) => ({
@@ -458,7 +469,7 @@ export function CollectionView({
               onChange={(e) => handleMonthChange(e.target.value)}
               className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
             >
-              {MONTH_LIST.map((m) => (
+              {activeMonths.map((m) => (
                 <option key={m.key} value={m.key}>
                   {m.label}
                 </option>
@@ -488,14 +499,14 @@ export function CollectionView({
               >
                 {monthFridays.map((f) => (
                   <option key={f.iso} value={f.iso}>
-                    সপ্তাহ #{f.bnSerial} — {f.bnDate}
+                    সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
                   </option>
                 ))}
               </select>
               <button
                 type="button"
                 aria-label="পরের শুক্রবার"
-                disabled={currentFridayIndex >= ALL_FRIDAYS.length - 1}
+                disabled={currentFridayIndex < 0 || currentFridayIndex >= activeFridays.length - 1}
                 onClick={() => stepFriday(1)}
                 className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40 shrink-0"
               >
@@ -937,7 +948,7 @@ export function CollectionView({
               <div>
                 <h3 className="text-lg font-bold text-[#14211a]">{entryModal.member.name}</h3>
                 <p className="text-xs text-[#54665c]">
-                  সপ্তাহ #{fridayInfo.bnSerial} ({fridayInfo.bnDate}) · {toBnDigits(entryModal.status.sharesOnWeek)} শেয়ার
+                  সপ্তাহ #{currentWeekBnSerial} ({fridayInfo.bnDate}) · {toBnDigits(entryModal.status.sharesOnWeek)} শেয়ার
                 </p>
               </div>
               <button

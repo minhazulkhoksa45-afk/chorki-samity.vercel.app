@@ -6,6 +6,7 @@ import {
   computeMemberLedger,
   csvCell,
   formatBnMoney,
+  formatWeekBnSerial,
   FRI_BY_ISO,
   getSharesForWeek,
   getVisibleFridayOptions,
@@ -156,7 +157,7 @@ export function KhotiyanView({
           >
             {fridayOptions.map((f) => (
               <option key={f.iso} value={f.iso}>
-                সপ্তাহ #{f.bnSerial} — {f.bnDate}
+                সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
               </option>
             ))}
           </select>
@@ -184,7 +185,7 @@ export function KhotiyanView({
         <h1 className="text-xl font-bold">{state.config.name}</h1>
         <p className="text-sm">{state.config.address} · স্থাপিত {state.config.established}</p>
         <p className="text-sm font-semibold mt-1">
-          পূর্ণ খতিয়ান — সপ্তাহ #{fridayInfo.bnSerial} ({fridayInfo.bnDate}) পর্যন্ত
+          পূর্ণ খতিয়ান — সপ্তাহ #{formatWeekBnSerial(fridayInfo.iso, state.config.startIso)} ({fridayInfo.bnDate}) পর্যন্ত
         </p>
       </div>
 

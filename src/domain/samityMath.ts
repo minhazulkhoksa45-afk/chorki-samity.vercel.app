@@ -253,6 +253,25 @@ export function getVisibleFridayOptions(
 }
 
 /**
+ * 1-based week number relative to the samity's configured startIso Friday.
+ * Returns <= 0 for Fridays before startIso.
+ */
+export function getWeekSerialForStart(iso: string, startIso?: string): number {
+  const fri = FRI_BY_ISO[iso];
+  if (!fri) return 1;
+  if (!startIso || !isValidIso(startIso)) return fri.serial;
+  const startFri = FRI_BY_ISO[startIso];
+  if (!startFri) return fri.serial;
+  return fri.idx - startFri.idx + 1;
+}
+
+export function formatWeekBnSerial(iso: string, startIso?: string): string {
+  const serial = getWeekSerialForStart(iso, startIso);
+  if (serial < 1) return '—';
+  return toBnDigits(pad2(serial));
+}
+
+/**
  * Effective-dated share lookup:
  * Changing shares from a future Friday ONLY affects that Friday and later weeks,
  * never corrupting historical dues!
@@ -492,7 +511,7 @@ export function computeMemberWeekStatus(
 
     unpaidPreviousWeeks.push({
       iso: f.iso,
-      bnSerial: f.bnSerial,
+      bnSerial: formatWeekBnSerial(f.iso, config.startIso),
       bnDate: f.bnDate,
       sharesOnWeek: prevShares,
       savingsDue: prevSavingsDue,
@@ -671,6 +690,7 @@ export function computeMemberLedger(
 
   for (const f of ALL_FRIDAYS) {
     if (maxIso && f.iso > maxIso) break;
+    if (f.iso < config.startIso && !memberEntries[f.iso]) continue;
     const r = memberEntries[f.iso] || null;
     const sharesOnWeek = getSharesForWeek(member, f.iso);
     const weeklyDue = round2(sharesOnWeek * getSharePriceForWeek(config, f.iso));
@@ -699,8 +719,8 @@ export function computeMemberLedger(
 
     rows.push({
       iso: f.iso,
-      serial: f.serial,
-      bnSerial: f.bnSerial,
+      serial: getWeekSerialForStart(f.iso, config.startIso),
+      bnSerial: formatWeekBnSerial(f.iso, config.startIso),
       bnDate: f.bnDate,
       monthKey: f.monthKey,
       sharesOnWeek,
@@ -998,7 +1018,7 @@ export function computeWeeklyReport(
   return {
     ...fin,
     iso: fri.iso,
-    bnSerial: fri.bnSerial,
+    bnSerial: formatWeekBnSerial(fri.iso, state.config.startIso),
     bnDate: fri.bnDate,
     monthKey: fri.monthKey,
     activeCount,
@@ -1017,7 +1037,9 @@ export function computeWeeklyReport(
  */
 export function computeMonthlyReport(state: SamityState, monthKey: string): MonthlyReportSummary {
   const monthMeta = MONTH_LIST.find((m) => m.key === monthKey);
-  const monthFridays = ALL_FRIDAYS.filter((f) => f.monthKey === monthKey);
+  const monthFridays = ALL_FRIDAYS.filter(
+    (f) => f.monthKey === monthKey && f.iso >= state.config.startIso
+  );
   const weeks = monthFridays.map((f) => computeWeeklyReport(state, f.iso, false));
   const totals = emptyPeriodTotals();
 

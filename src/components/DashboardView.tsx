@@ -22,6 +22,7 @@ import {
   computeWeeklyReport,
   csvCell,
   formatBnMoney,
+  formatWeekBnSerial,
   FRI_BY_ISO,
   getVisibleFridayOptions,
   MONTH_LIST,
@@ -74,28 +75,37 @@ export function DashboardView({
     [state, fridayInfo.iso]
   );
 
+  const activeFridays = useMemo(
+    () => ALL_FRIDAYS.filter((f) => f.iso >= state.config.startIso),
+    [state.config.startIso]
+  );
+  const activeMonths = useMemo(
+    () => MONTH_LIST.filter((m) => m.key >= state.config.startIso.slice(0, 7)),
+    [state.config.startIso]
+  );
+
   const fridayIndex = useMemo(
-    () => ALL_FRIDAYS.findIndex((f) => f.iso === fridayInfo.iso),
-    [fridayInfo.iso]
+    () => activeFridays.findIndex((f) => f.iso === fridayInfo.iso),
+    [activeFridays, fridayInfo.iso]
   );
   const monthIndex = useMemo(
-    () => MONTH_LIST.findIndex((m) => m.key === selectedMonth),
-    [selectedMonth]
+    () => activeMonths.findIndex((m) => m.key === selectedMonth),
+    [activeMonths, selectedMonth]
   );
 
   const stepFriday = (delta: number) => {
     const nextIdx = fridayIndex + delta;
-    if (nextIdx >= 0 && nextIdx < ALL_FRIDAYS.length) {
-      onSelectFriday(ALL_FRIDAYS[nextIdx].iso);
+    if (nextIdx >= 0 && nextIdx < activeFridays.length) {
+      onSelectFriday(activeFridays[nextIdx].iso);
     }
   };
 
   const stepMonth = (delta: number) => {
     const nextIdx = monthIndex + delta;
-    if (nextIdx >= 0 && nextIdx < MONTH_LIST.length) {
-      const m = MONTH_LIST[nextIdx];
+    if (nextIdx >= 0 && nextIdx < activeMonths.length) {
+      const m = activeMonths[nextIdx];
       setSelectedMonth(m.key);
-      const firstFri = ALL_FRIDAYS.find((f) => f.monthKey === m.key);
+      const firstFri = activeFridays.find((f) => f.monthKey === m.key);
       if (firstFri) onSelectFriday(firstFri.iso);
     }
   };
@@ -380,14 +390,14 @@ export function DashboardView({
                   >
                     {fridayOptions.map((f) => (
                       <option key={f.iso} value={f.iso}>
-                        সপ্তাহ #{f.bnSerial} — {f.bnDate}
+                        সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
                       </option>
                     ))}
                   </select>
                   <button
                     type="button"
                     aria-label="পরের শুক্রবার"
-                    disabled={fridayIndex >= ALL_FRIDAYS.length - 1}
+                    disabled={fridayIndex < 0 || fridayIndex >= activeFridays.length - 1}
                     onClick={() => stepFriday(1)}
                     className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
                   >
@@ -422,12 +432,12 @@ export function DashboardView({
                     value={selectedMonth}
                     onChange={(e) => {
                       setSelectedMonth(e.target.value);
-                      const first = ALL_FRIDAYS.find((f) => f.monthKey === e.target.value);
+                      const first = activeFridays.find((f) => f.monthKey === e.target.value);
                       if (first) onSelectFriday(first.iso);
                     }}
                     className="h-9 px-2.5 text-xs sm:text-sm bg-white border-x border-[#e3eae5] focus:outline-none"
                   >
-                    {MONTH_LIST.map((m) => (
+                    {activeMonths.map((m) => (
                       <option key={m.key} value={m.key}>
                         {m.label}
                       </option>
@@ -436,7 +446,7 @@ export function DashboardView({
                   <button
                     type="button"
                     aria-label="পরের মাস"
-                    disabled={monthIndex >= MONTH_LIST.length - 1}
+                    disabled={monthIndex >= activeMonths.length - 1}
                     onClick={() => stepMonth(1)}
                     className="h-9 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40"
                   >

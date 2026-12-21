@@ -408,3 +408,44 @@ test('csvCell preserves negative numbers, isValidBdPhone accepts +880, calendar 
   assert.equal(getMemberLedgerPage({ ...m, shareHistory: updatedHist }), '২–৩');
 });
 
+test('week numbers, ledger rows, and monthly report start from config.startIso (2026-11-20 = Week 01)', async () => {
+  const { formatWeekBnSerial, getWeekSerialForStart } = await import('./samityMath');
+  const startIso = '2026-11-20';
+  const cfg: SamityConfig = { ...DEFAULT_CONFIG, startIso };
+  const m = makeMember(1, 2, startIso);
+  const state: SamityState = {
+    config: cfg,
+    members: [m],
+    entriesByMember: {},
+    cashEntries: [],
+    officers: [],
+    auditLogs: [],
+  };
+
+  assert.equal(getWeekSerialForStart('2026-11-20', startIso), 1);
+  assert.equal(formatWeekBnSerial('2026-11-20', startIso), '০১');
+  assert.equal(formatWeekBnSerial('2026-11-27', startIso), '০২');
+  assert.equal(formatWeekBnSerial('2026-11-06', startIso), '—');
+
+  const w1 = computeWeeklyReport(state, '2026-11-20');
+  assert.equal(w1.bnSerial, '০১');
+  assert.equal(w1.bnDate, '২০/১১/২০২৬');
+
+  const nov = computeMonthlyReport(state, '2026-11');
+  assert.equal(nov.weeks.length, 2); // Only 20/11 and 27/11 (not 06/11 or 13/11)
+  assert.equal(nov.weeks[0].iso, '2026-11-20');
+  assert.equal(nov.weeks[0].bnSerial, '০১');
+  assert.equal(nov.weeks[1].iso, '2026-11-27');
+  assert.equal(nov.weeks[1].bnSerial, '০২');
+
+  const ledger = computeMemberLedger(m, {}, cfg, '2026-11-27');
+  assert.equal(ledger.rows.length, 2);
+  assert.equal(ledger.rows[0].iso, '2026-11-20');
+  assert.equal(ledger.rows[0].bnSerial, '০১');
+  assert.equal(ledger.rows[1].bnSerial, '০২');
+
+  const statusW2 = computeMemberWeekStatus(m, {}, '2026-11-27', cfg, '2026-11-27');
+  assert.equal(statusW2.unpaidPreviousWeeks.length, 1);
+  assert.equal(statusW2.unpaidPreviousWeeks[0].iso, '2026-11-20');
+  assert.equal(statusW2.unpaidPreviousWeeks[0].bnSerial, '০১');
+});

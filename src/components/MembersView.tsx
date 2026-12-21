@@ -25,6 +25,7 @@ import {
   computeMemberLedger,
   formatBnMoney,
   formatIsoToBnDate,
+  formatWeekBnSerial,
   fromBnDigits,
   getLatestShares,
   getVisibleFridayOptions,
@@ -467,7 +468,7 @@ export function MembersView({
               >
                 {getVisibleFridayOptions(state.config.startIso, shareChangeDate, 52).map((f) => (
                   <option key={f.iso} value={f.iso}>
-                    #{f.bnSerial} — {f.bnDate}
+                    #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
                   </option>
                 ))}
               </select>
@@ -564,6 +565,7 @@ export function MembersView({
             editing={!!editingMember}
             form={form}
             maxShares={state.config.maxShares}
+            startIso={state.config.startIso}
             onChange={setForm}
             onSubmit={submitMemberForm}
             onClose={() => setShowAddModal(false)}
@@ -754,6 +756,7 @@ export function MembersView({
           editing={!!editingMember}
           form={form}
           maxShares={state.config.maxShares}
+          startIso={state.config.startIso}
           onChange={setForm}
           onSubmit={submitMemberForm}
           onClose={() => setShowAddModal(false)}
@@ -812,6 +815,7 @@ function MemberFormModal({
   editing,
   form,
   maxShares,
+  startIso,
   onChange,
   onSubmit,
   onClose,
@@ -827,6 +831,7 @@ function MemberFormModal({
     shares: string;
   };
   maxShares: number;
+  startIso: string;
   onChange: (next: any) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
@@ -910,9 +915,9 @@ function MemberFormModal({
                 onChange={(e) => onChange({ ...form, joinedIso: e.target.value })}
                 className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
               >
-                {getVisibleFridayOptions(undefined, form.joinedIso, 52).map((f) => (
+                {getVisibleFridayOptions(startIso, form.joinedIso, 52).map((f) => (
                   <option key={f.iso} value={f.iso}>
-                    #{f.bnSerial} — {f.bnDate}
+                    {f.iso >= startIso ? `#${formatWeekBnSerial(f.iso, startIso)} — ${f.bnDate}` : f.bnDate}
                   </option>
                 ))}
               </select>

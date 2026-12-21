@@ -23,6 +23,7 @@ import {
   clampNonNeg,
   formatBnMoney,
   formatIsoToBnDate,
+  formatWeekBnSerial,
   getVisibleFridayOptions,
   isValidEmail,
   latestFridayIso,
@@ -638,7 +639,7 @@ export function SettingsView({
               >
                 {getVisibleFridayOptions(undefined, rulesForm.startIso, 26).map((f) => (
                   <option key={f.iso} value={f.iso}>
-                    #{f.bnSerial} — {f.bnDate}
+                    {f.bnDate}
                   </option>
                 ))}
               </select>
@@ -665,7 +666,7 @@ export function SettingsView({
                 >
                   {getVisibleFridayOptions(state.config.startIso, rateEffectiveFrom, 52).map((f) => (
                     <option key={f.iso} value={f.iso}>
-                      #{f.bnSerial} — {f.bnDate}
+                      সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
                     </option>
                   ))}
                 </select>
