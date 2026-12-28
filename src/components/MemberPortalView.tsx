@@ -10,6 +10,7 @@ import {
   toBnDigits,
 } from '../domain/samityMath';
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export function MemberPortalView({
   config,
@@ -67,6 +68,7 @@ export function MemberPortalView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="portal" />
             <button
               type="button"
               onClick={() => window.print()}

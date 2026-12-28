@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, AlertCircle, CheckCircle2, LogOut } from 'lucide-react';
 import { DEFAULT_CONFIG } from '../domain/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'register';
 
@@ -327,6 +328,7 @@ export function SignInView({
               </>
             )}
           </div>
+          <PWAInstallButton variant="signin" />
         </div>
       </main>
 

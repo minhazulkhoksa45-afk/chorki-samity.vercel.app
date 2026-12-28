@@ -10,6 +10,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { SamityConfig, UserAccessRole } from '../domain/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type NavTab = 'dashboard' | 'collection' | 'members' | 'khotiyan' | 'settings';
 
@@ -110,6 +111,8 @@ export function AppShell({
             </button>
           )}
 
+          <PWAInstallButton variant="sidebar" />
+
           <button
             type="button"
             onClick={onSignOut}
@@ -141,6 +144,7 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton variant="headerIcon" />
             {isDemo && onToggleDemoMemberPreview && (
               <button
                 type="button"

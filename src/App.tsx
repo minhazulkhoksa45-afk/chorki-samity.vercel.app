@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -1140,6 +1141,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ChorkiApp />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }
