@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
+  Edit3,
   Download,
   Upload,
   ShieldCheck,
@@ -72,10 +73,28 @@ export function SettingsView({
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
-  const [section, setSection] = useState<SettingsSection>('cash');
+  const [section, setSection] = useState<SettingsSection>(() => {
+    try {
+      const saved = localStorage.getItem('chorki_settings_section_v1');
+      if (saved === 'cash' || saved === 'officers' || saved === 'rules' || saved === 'backup' || saved === 'logs') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return 'cash';
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('chorki_settings_section_v1', section);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [section]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Cashbook form
+  // Cashbook form (supports adding & editing existing entries)
+  const [editingCashId, setEditingCashId] = useState<string | null>(null);
   const [cashForm, setCashForm] = useState({
     type: 'expense' as 'expense' | 'income',
     title: '',
@@ -84,7 +103,8 @@ export function SettingsView({
     note: '',
   });
 
-  // Officer form
+  // Officer form (supports adding & editing existing officer name/role)
+  const [editingOfficerEmail, setEditingOfficerEmail] = useState<string | null>(null);
   const [officerForm, setOfficerForm] = useState({
     email: '',
     name: '',
@@ -117,7 +137,23 @@ export function SettingsView({
     });
   }, [state.config]);
 
-  const handleAddCash = async (e: React.FormEvent) => {
+  const startEditCash = (item: CashEntryRecord) => {
+    setEditingCashId(item.id);
+    setCashForm({
+      type: item.type,
+      title: item.title,
+      amount: String(item.amount),
+      dateIso: item.dateIso,
+      note: item.note || '',
+    });
+  };
+
+  const cancelEditCash = () => {
+    setEditingCashId(null);
+    setCashForm({ type: 'expense', title: '', amount: '', dateIso: todayIso(), note: '' });
+  };
+
+  const handleSaveCash = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = cashForm.title.trim();
     const amount = clampNonNeg(cashForm.amount);
@@ -125,22 +161,42 @@ export function SettingsView({
       onNotify('বিবরণ এবং সঠিক টাকার পরিমাণ লিখুন।', 'err');
       return;
     }
+    const existing = editingCashId ? state.cashEntries.find((c) => c.id === editingCashId) : null;
     const record: CashEntryRecord = {
-      id: createLocalId(cashForm.type === 'income' ? 'inc' : 'exp'),
+      id: editingCashId || createLocalId(cashForm.type === 'income' ? 'inc' : 'exp'),
       type: cashForm.type,
       title,
       amount,
       dateIso: cashForm.dateIso,
-      collector: collectorName,
+      collector: existing?.collector || collectorName,
       note: cashForm.note.trim().slice(0, 240),
     };
-    const ok = await onSaveCashEntry(record, false);
+    const ok = await onSaveCashEntry(record, !!editingCashId);
     if (!ok) return;
+    setEditingCashId(null);
     setCashForm({ ...cashForm, title: '', amount: '', note: '' });
-    onNotify(`${cashForm.type === 'income' ? 'আয়' : 'খরচ'} নথিভুক্ত হয়েছে।`);
+    onNotify(
+      editingCashId
+        ? `${cashForm.type === 'income' ? 'আয়' : 'খরচ'} সংশোধন করা হয়েছে।`
+        : `${cashForm.type === 'income' ? 'আয়' : 'খরচ'} নথিভুক্ত হয়েছে।`
+    );
   };
 
-  const handleAddOfficer = async (e: React.FormEvent) => {
+  const startEditOfficer = (off: OfficerRecord) => {
+    setEditingOfficerEmail(off.email.toLowerCase());
+    setOfficerForm({
+      email: off.email,
+      name: off.name,
+      role: off.role,
+    });
+  };
+
+  const cancelEditOfficer = () => {
+    setEditingOfficerEmail(null);
+    setOfficerForm({ email: '', name: '', role: 'ক্যাশিয়ার' });
+  };
+
+  const handleSaveOfficerForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = officerForm.email.trim().toLowerCase();
     const name = officerForm.name.trim();
@@ -152,11 +208,43 @@ export function SettingsView({
       onNotify('পরিচালকের নাম লিখুন।', 'err');
       return;
     }
-    const exists = state.officers.some((o) => o.email.toLowerCase() === email);
-    const ok = await onSaveOfficer({ email, name, role: officerForm.role, active: true }, exists);
+    const existing = state.officers.find((o) => o.email.toLowerCase() === email);
+    const ok = await onSaveOfficer(
+      { email, name, role: officerForm.role, active: existing ? existing.active : true },
+      !!existing
+    );
     if (!ok) return;
+    setEditingOfficerEmail(null);
     setOfficerForm({ email: '', name: '', role: 'ক্যাশিয়ার' });
     onNotify(`${name} (${officerForm.role}) সংরক্ষিত হয়েছে।`);
+  };
+
+  const handleDeleteRateEntry = (kind: 'sharePrice' | 'fine', effectiveFrom: string) => {
+    const list = kind === 'sharePrice' ? state.config.sharePriceHistory || [] : state.config.fineHistory || [];
+    if (list.length <= 1) {
+      onNotify('অন্তত একটি প্রাথমিক হার অবশ্যই থাকতে হবে।', 'info');
+      return;
+    }
+    const label = kind === 'sharePrice' ? 'শেয়ার মূল্যের হার' : 'জরিমানার হার';
+    onRequestConfirm({
+      title: `${label} মুছবেন?`,
+      description: `${formatIsoToBnDate(effectiveFrom)} তারিখের পরিবর্তিত ${label}টি মুছে ফেলা হবে।`,
+      danger: true,
+      confirmLabel: 'হ্যাঁ, মুছুন',
+      onConfirm: async () => {
+        const remaining = list
+          .filter((h) => h.effectiveFrom !== effectiveFrom)
+          .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+        const latestVal = remaining[remaining.length - 1].value;
+        const nextConfig: SamityConfig =
+          kind === 'sharePrice'
+            ? { ...state.config, sharePrice: latestVal, sharePriceHistory: remaining }
+            : { ...state.config, finePerWeek: latestVal, fineHistory: remaining };
+        const ok = await onSaveConfig(nextConfig);
+        if (!ok) return;
+        onNotify(`${formatIsoToBnDate(effectiveFrom)} তারিখের ${label} মুছে ফেলা হয়েছে।`);
+      },
+    });
   };
 
   const handleSaveRules = async (e: React.FormEvent) => {
@@ -289,8 +377,21 @@ export function SettingsView({
       {/* 1. Cashbook Section */}
       {section === 'cash' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <form onSubmit={handleAddCash} className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 space-y-3.5 h-fit">
-            <h3 className="text-base font-bold text-[#14211a]">নতুন আয় / খরচ লিখুন</h3>
+          <form onSubmit={handleSaveCash} className="lg:col-span-5 bg-white border border-[#dde5df] rounded-xl p-5 space-y-3.5 h-fit">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[#14211a]">
+                {editingCashId ? 'আয় / খরচ সংশোধন করুন' : 'নতুন আয় / খরচ লিখুন'}
+              </h3>
+              {editingCashId && (
+                <button
+                  type="button"
+                  onClick={cancelEditCash}
+                  className="text-xs font-semibold text-[#0e5a36] underline"
+                >
+                  বাতিল
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -368,8 +469,8 @@ export function SettingsView({
               type="submit"
               className="w-full inline-flex items-center justify-center gap-1.5 h-10 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
             >
-              <Plus className="w-4 h-4" />
-              <span>সংরক্ষণ করুন</span>
+              {editingCashId ? <Edit3 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{editingCashId ? 'সংশোধন সংরক্ষণ করুন' : 'সংরক্ষণ করুন'}</span>
             </button>
           </form>
 
@@ -393,10 +494,18 @@ export function SettingsView({
                         {item.note ? ` · ${item.note}` : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span className={`text-sm font-bold tabular-nums-bn ${item.type === 'income' ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}`}>
                         {item.type === 'income' ? '+' : '-'}{formatBnMoney(item.amount)}
                       </span>
+                      <button
+                        type="button"
+                        aria-label={`${item.title} সম্পাদনা`}
+                        onClick={() => startEditCash(item)}
+                        className="p-1.5 rounded text-[#0e5a36] hover:bg-[#eef6f1]"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
                       {isAdmin && (
                         <button
                           type="button"
@@ -446,16 +555,25 @@ export function SettingsView({
             </div>
 
             {isAdmin ? (
-              <form onSubmit={handleAddOfficer} className="space-y-3">
+              <form onSubmit={handleSaveOfficerForm} className="space-y-3">
+                {editingOfficerEmail && (
+                  <div className="bg-[#eef6f1] border border-[#b9d9c6] rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#093d24]">
+                    <span><strong>সম্পাদনা:</strong> {editingOfficerEmail}</span>
+                    <button type="button" onClick={cancelEditOfficer} className="font-semibold underline">
+                      বাতিল
+                    </button>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-[#35483d] mb-1">গুগল ইমেইল *</label>
                   <input
                     type="email"
                     required
+                    disabled={!!editingOfficerEmail}
                     value={officerForm.email}
                     onChange={(e) => setOfficerForm((f) => ({ ...f, email: e.target.value }))}
                     placeholder="officer@gmail.com"
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm disabled:bg-[#f4f7f5]"
                   />
                 </div>
                 <div>
@@ -485,7 +603,7 @@ export function SettingsView({
                   type="submit"
                   className="w-full h-10 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24]"
                 >
-                  পরিচালক সংরক্ষণ করুন
+                  {editingOfficerEmail ? 'পরিচালক তথ্য আপডেট করুন' : 'পরিচালক সংরক্ষণ করুন'}
                 </button>
               </form>
             ) : (
@@ -516,6 +634,14 @@ export function SettingsView({
                     </div>
                     {isAdmin && !isRoot && (
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startEditOfficer(off)}
+                          aria-label={`${off.name} সম্পাদনা`}
+                          className="p-1.5 rounded text-[#0e5a36] hover:bg-[#eef6f1]"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => onSaveOfficer({ ...off, active: !off.active }, true)}
@@ -686,6 +812,65 @@ export function SettingsView({
             </button>
           ) : (
             <p className="text-xs text-[#8a6706]">শুধুমাত্র প্রধান অ্যাডমিন নিয়মাবলী পরিবর্তন করতে পারেন।</p>
+          )}
+
+          {/* Rate Change Histories (Share Price & Fine) */}
+          {((state.config.sharePriceHistory && state.config.sharePriceHistory.length > 0) ||
+            (state.config.fineHistory && state.config.fineHistory.length > 0)) && (
+            <div className="pt-4 border-t border-[#ebf0ec] space-y-4">
+              {state.config.sharePriceHistory && state.config.sharePriceHistory.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold text-[#35483d] mb-2">শেয়ার মূল্যের ইতিহাস</h4>
+                  <ul className="divide-y divide-[#ebf0ec] border border-[#e3eae5] rounded-lg">
+                    {[...state.config.sharePriceHistory]
+                      .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
+                      .map((h) => (
+                        <li key={h.effectiveFrom} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                          <span className="tabular-nums-bn text-[#14211a]">
+                            <strong>{formatIsoToBnDate(h.effectiveFrom)}</strong> থেকে প্রতি শেয়ার{' '}
+                            <strong>{formatBnMoney(h.value)}</strong>
+                          </span>
+                          {isAdmin && state.config.sharePriceHistory!.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRateEntry('sharePrice', h.effectiveFrom)}
+                              className="text-[#b42318] hover:underline font-semibold"
+                            >
+                              মুছুন
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+              {state.config.fineHistory && state.config.fineHistory.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold text-[#35483d] mb-2">জরিমানা হারের ইতিহাস</h4>
+                  <ul className="divide-y divide-[#ebf0ec] border border-[#e3eae5] rounded-lg">
+                    {[...state.config.fineHistory]
+                      .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
+                      .map((h) => (
+                        <li key={h.effectiveFrom} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                          <span className="tabular-nums-bn text-[#14211a]">
+                            <strong>{formatIsoToBnDate(h.effectiveFrom)}</strong> থেকে জরিমানা{' '}
+                            <strong>{formatBnMoney(h.value)}</strong>/সপ্তাহ
+                          </span>
+                          {isAdmin && state.config.fineHistory!.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRateEntry('fine', h.effectiveFrom)}
+                              className="text-[#b42318] hover:underline font-semibold"
+                            >
+                              মুছুন
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
         </form>
       )}

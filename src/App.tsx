@@ -68,6 +68,46 @@ const MemberPortalView = lazy(() => import('./components/MemberPortalView').then
 
 const OFFICIAL_START_ISO = '2026-11-20';
 const DEMO_STORAGE_KEY = 'chorki_demo_state_v2';
+const UI_PREFS_KEY = 'chorki_ui_prefs_v1';
+const VALID_NAV_TABS: NavTab[] = ['dashboard', 'collection', 'members', 'khotiyan', 'settings'];
+
+function loadUiPrefs(): { activeTab: NavTab; selectedFridayIso: string } {
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { activeTab?: string; selectedFridayIso?: string };
+      const tab = VALID_NAV_TABS.includes(parsed.activeTab as NavTab)
+        ? (parsed.activeTab as NavTab)
+        : 'dashboard';
+      const fri =
+        typeof parsed.selectedFridayIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.selectedFridayIso)
+          ? parsed.selectedFridayIso
+          : OFFICIAL_START_ISO;
+      return { activeTab: tab, selectedFridayIso: fri };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return { activeTab: 'dashboard', selectedFridayIso: OFFICIAL_START_ISO };
+}
+
+function saveUiPrefs(activeTab: NavTab, selectedFridayIso: string) {
+  try {
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ activeTab, selectedFridayIso }));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function clearUiPrefs() {
+  try {
+    localStorage.removeItem(UI_PREFS_KEY);
+    localStorage.removeItem('chorki_settings_section_v1');
+    localStorage.removeItem('chorki_selected_member_v1');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const EMPTY_SAMITY_STATE: SamityState = {
   config: { ...DEFAULT_CONFIG },
@@ -174,11 +214,17 @@ function ChorkiApp() {
     entries: Record<string, WeeklyEntryRecord>;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [selectedFridayIso, setSelectedFridayIso] = useState<string>(OFFICIAL_START_ISO);
+  const initialPrefs = React.useMemo(() => loadUiPrefs(), []);
+  const [activeTab, setActiveTab] = useState<NavTab>(initialPrefs.activeTab);
+  const [selectedFridayIso, setSelectedFridayIso] = useState<string>(initialPrefs.selectedFridayIso);
   const [quickAddMemberTrigger, setQuickAddMemberTrigger] = useState(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
   const [confirmOpts, setConfirmOpts] = useState<ConfirmOptions | null>(null);
+
+  // Remember current tab and selected Friday across browser reloads
+  useEffect(() => {
+    saveUiPrefs(activeTab, selectedFridayIso);
+  }, [activeTab, selectedFridayIso]);
 
   const notify = useCallback((message: string, type: ToastType = 'ok') => {
     setToast({ id: Date.now() + Math.random(), message, type });
@@ -222,7 +268,7 @@ function ChorkiApp() {
     }
   }, [isDemoMode, demoSeedReady, samityState]);
 
-  // Auth listener with instant cache-first hydration before silent server refresh
+  // Auth listener with instant parallel cache hydration before silent cloud refresh
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
@@ -235,21 +281,30 @@ function ChorkiApp() {
         return;
       }
 
+      // Preload shell chunk immediately so authenticated UI appears without waterfall delay
+      void import('./components/AppShell');
+
       setAuthBusy(true);
       setAuthError(null);
       setLoadError(null);
+      let showedCache = false;
       try {
         const resolved = await resolveUserAccess(user);
         setAccess(resolved);
+        const savedPrefs = loadUiPrefs();
+
         if (resolved.role === 'admin' || resolved.role === 'officer') {
           setIsDemoMode(false);
-          // Paint cached state instantly if available, then refresh from cloud
+          // Paint cached state instantaneously if available, then refresh from cloud
           const cached = await loadStaffSamityStateFromCache();
           if (cached) {
+            showedCache = true;
             setSamityState(cached);
             setDataLoaded(true);
             setSelectedFridayIso(
-              latestFridayIso(cached.config.startIso > latestFridayIso() ? cached.config.startIso : undefined)
+              savedPrefs.selectedFridayIso >= cached.config.startIso
+                ? savedPrefs.selectedFridayIso
+                : latestFridayIso(cached.config.startIso > latestFridayIso() ? cached.config.startIso : undefined)
             );
             setAuthReady(true);
             setAuthBusy(false);
@@ -259,12 +314,15 @@ function ChorkiApp() {
           setDataLoaded(true);
           setLoadError(null);
           setSelectedFridayIso(
-            latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined)
+            savedPrefs.selectedFridayIso >= loaded.config.startIso
+              ? savedPrefs.selectedFridayIso
+              : latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined)
           );
         } else if (resolved.role === 'member' && resolved.memberId) {
           setIsDemoMode(false);
           const cachedPortal = await loadMemberPortalDataFromCache(resolved.memberId);
           if (cachedPortal) {
+            showedCache = true;
             setPortalData(cachedPortal);
             setDataLoaded(true);
             setAuthReady(true);
@@ -279,15 +337,20 @@ function ChorkiApp() {
         }
       } catch (err) {
         const msg = parseFriendlyError(err);
-        setLoadError(msg);
-        setAuthError(msg);
+        if (showedCache) {
+          // Keep cached workspace visible instead of blocking the screen on transient network errors
+          notify(`সর্বশেষ তথ্য সিঙ্ক করা যায়নি (অফলাইন কপি দেখানো হচ্ছে): ${msg}`, 'info');
+        } else {
+          setLoadError(msg);
+          setAuthError(msg);
+        }
       } finally {
         setAuthBusy(false);
         setAuthReady(true);
       }
     });
     return () => unsub();
-  }, []);
+  }, [notify]);
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -417,6 +480,7 @@ function ChorkiApp() {
   };
 
   const handleSignOut = async () => {
+    clearUiPrefs();
     if (isDemoMode) {
       setIsDemoMode(false);
       setDemoMemberPreview(false);

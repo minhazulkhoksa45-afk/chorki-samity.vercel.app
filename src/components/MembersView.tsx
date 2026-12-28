@@ -82,11 +82,46 @@ export function MembersView({
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<MemberFilter>('active');
-  const [selectedMemberId, setSelectedMemberId] = useState<number | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem('chorki_selected_member_v1');
+      if (saved) {
+        const n = Number(saved);
+        if (Number.isInteger(n) && n > 0) return n;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return null;
+  });
+  React.useEffect(() => {
+    try {
+      if (selectedMemberId) {
+        localStorage.setItem('chorki_selected_member_v1', String(selectedMemberId));
+      } else {
+        localStorage.removeItem('chorki_selected_member_v1');
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [selectedMemberId]);
   const [editingMember, setEditingMember] = useState<MemberRecord | null>(null);
   const [showAddModal, setShowAddModal] = useState(initialAddModalOpen);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [bulkText, setBulkText] = useState('');
+
+  // Quick weekly entry edit modal directly inside passbook
+  const [passbookEditIso, setPassbookEditIso] = useState<string | null>(null);
+  const [passbookEditForm, setPassbookEditForm] = useState({
+    paid: false,
+    savings: '0',
+    withdraw: '0',
+    loanOut: '0',
+    loanIn: '0',
+    charge: '0',
+    fine: '0',
+    note: '',
+  });
 
   // Share change & catch-up form inside passbook
   const [editingHistoryIso, setEditingHistoryIso] = useState<string | null>(null);
@@ -106,6 +141,7 @@ export function MembersView({
     phone: '',
     address: DEFAULT_SAMITY_ADDRESS,
     linkedEmail: '',
+    ledgerPage: '',
     joinedIso: state.config.startIso,
     shares: '2',
   });
@@ -126,6 +162,7 @@ export function MembersView({
       phone: '',
       address: state.config.address || DEFAULT_SAMITY_ADDRESS,
       linkedEmail: '',
+      ledgerPage: '',
       joinedIso: state.config.startIso,
       shares: '2',
     });
@@ -140,6 +177,7 @@ export function MembersView({
       phone: m.phone,
       address: m.address || state.config.address,
       linkedEmail: m.linkedEmail || '',
+      ledgerPage: m.ledgerPage || getMemberLedgerPage(m) || '',
       joinedIso: m.joinedIso || state.config.startIso,
       shares: String(getLatestShares(m.shareHistory, m.currentShares)),
     });
@@ -219,6 +257,7 @@ export function MembersView({
     }
     const safeShares = clampShares(form.shares, state.config.maxShares);
 
+    const cleanLedgerPage = form.ledgerPage.trim().slice(0, 40);
     if (editingMember) {
       const updated: MemberRecord = {
         ...editingMember,
@@ -227,8 +266,10 @@ export function MembersView({
         phone: fromBnDigits(form.phone.trim()),
         address: form.address.trim() || state.config.address,
         linkedEmail: cleanEmail,
+        ...(cleanLedgerPage ? { ledgerPage: cleanLedgerPage } : {}),
         joinedIso: form.joinedIso,
       };
+      if (!cleanLedgerPage) delete updated.ledgerPage;
       const ok = await onSaveMember(
         updated,
         true,
@@ -250,13 +291,14 @@ export function MembersView({
         phone: fromBnDigits(form.phone.trim()),
         address: form.address.trim() || state.config.address,
         linkedEmail: cleanEmail,
+        ...(cleanLedgerPage ? { ledgerPage: cleanLedgerPage } : {}),
         joinedIso: form.joinedIso,
         currentShares: safeShares,
         shareHistory: [
           {
             effectiveFrom: form.joinedIso,
             shares: safeShares,
-            note: 'প্রাথমিক শেয়ার',
+            note: cleanLedgerPage ? `খতিয়ান পৃষ্ঠা ${cleanLedgerPage} · প্রাথমিক শেয়ার` : 'প্রাথমিক শেয়ার',
           },
         ],
         inactive: false,
@@ -1034,6 +1076,7 @@ export function MembersView({
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">ঋণ আদায়</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">জরিমানা</th>
                   <th className="py-2.5 px-3 text-left whitespace-nowrap">অবস্থা / বিবরণ</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap no-print">সম্পাদনা</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ebf0ec]">
@@ -1077,6 +1120,29 @@ export function MembersView({
                           </div>
                         )}
                       </td>
+                      <td className="py-2.5 px-3 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const existing = memberEntries[row.iso] || null;
+                            setPassbookEditIso(row.iso);
+                            setPassbookEditForm({
+                              paid: existing ? existing.paid : false,
+                              savings: String(existing ? existing.savings : 0),
+                              withdraw: String(existing?.withdraw || 0),
+                              loanOut: String(existing?.loanOut || 0),
+                              loanIn: String(existing?.loanIn || 0),
+                              charge: String(existing?.charge || 0),
+                              fine: String(existing?.fine || 0),
+                              note: existing?.note || '',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#c8d4cc] bg-white text-[11px] font-semibold text-[#0e5a36] hover:bg-[#eef6f1] whitespace-nowrap"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>এন্ট্রি</span>
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -1084,6 +1150,121 @@ export function MembersView({
             </table>
           </div>
         </section>
+
+        {/* Direct weekly entry edit modal inside passbook */}
+        {passbookEditIso && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[106] bg-black/50 flex items-center justify-center p-4 no-print"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPassbookEditIso(null);
+            }}
+          >
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const prev = memberEntries[passbookEditIso] || blankWeeklyEntry(passbookEditIso);
+                const updated: WeeklyEntryRecord = {
+                  ...prev,
+                  iso: passbookEditIso,
+                  paid: passbookEditForm.paid,
+                  savings: clampNonNeg(passbookEditForm.savings),
+                  withdraw: clampNonNeg(passbookEditForm.withdraw),
+                  loanOut: clampNonNeg(passbookEditForm.loanOut),
+                  loanIn: clampNonNeg(passbookEditForm.loanIn),
+                  charge: clampNonNeg(passbookEditForm.charge),
+                  fine: clampNonNeg(passbookEditForm.fine),
+                  note: passbookEditForm.note.trim().slice(0, 240),
+                  collector: collectorName,
+                };
+                const ok = await onSaveEntry(
+                  selectedMember,
+                  updated,
+                  'পাসবই এন্ট্রি সংশোধন',
+                  `${selectedMember.name} — ${formatIsoToBnDate(passbookEditIso)}: সঞ্চয় ${formatBnMoney(updated.savings)}`
+                );
+                if (!ok) return;
+                setPassbookEditIso(null);
+                onNotify(`${formatIsoToBnDate(passbookEditIso)} তারিখের হিসাব সংরক্ষিত হয়েছে।`);
+              }}
+              className="w-full max-w-lg bg-white border border-[#dde5df] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
+                <div>
+                  <h3 className="text-lg font-bold text-[#14211a]">{selectedMember.name}</h3>
+                  <p className="text-xs text-[#54665c]">
+                    সপ্তাহ #{formatWeekBnSerial(passbookEditIso, state.config.startIso)} ({formatIsoToBnDate(passbookEditIso)}) · নির্ধারিত {formatBnMoney(getSharesForWeek(selectedMember, passbookEditIso) * getSharePriceForWeek(state.config, passbookEditIso))}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setPassbookEditIso(null)} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f7f5]">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-5 space-y-3.5 overflow-y-auto">
+                <div className="flex items-center justify-between gap-2 bg-[#f4f7f5] border border-[#dde5df] rounded-lg px-3 py-2 text-xs">
+                  <label className="flex items-center gap-2 font-semibold text-[#14211a]">
+                    <input
+                      type="checkbox"
+                      checked={passbookEditForm.paid}
+                      onChange={(e) => setPassbookEditForm((f) => ({ ...f, paid: e.target.checked }))}
+                      className="w-4 h-4 accent-[#0e5a36]"
+                    />
+                    <span>পরিশোধিত</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const due = getSharesForWeek(selectedMember, passbookEditIso) * getSharePriceForWeek(state.config, passbookEditIso);
+                      setPassbookEditForm((f) => ({ ...f, paid: true, savings: String(due) }));
+                    }}
+                    className="px-2.5 py-1 rounded border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0e5a36]"
+                  >
+                    নির্ধারিত অঙ্ক বসান
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">সঞ্চয় জমা (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.savings} onChange={(e) => setPassbookEditForm((f) => ({ ...f, savings: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">উত্তোলন (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.withdraw} onChange={(e) => setPassbookEditForm((f) => ({ ...f, withdraw: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">নতুন ঋণ (৳)</label>
+                    <input type="number" min={0} step="1" value={passbookEditForm.loanOut} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanOut: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">ঋণ আদায় (৳)</label>
+                    <input type="number" min={0} step="1" value={passbookEditForm.loanIn} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanIn: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">সার্ভিস চার্জ (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.charge} onChange={(e) => setPassbookEditForm((f) => ({ ...f, charge: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#35483d] mb-1">জরিমানা (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.fine} onChange={(e) => setPassbookEditForm((f) => ({ ...f, fine: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#35483d] mb-1">মন্তব্য / নোট</label>
+                  <input type="text" maxLength={240} value={passbookEditForm.note} onChange={(e) => setPassbookEditForm((f) => ({ ...f, note: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
+                <button type="button" onClick={() => setPassbookEditIso(null)} className="px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold">
+                  বাতিল
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]">
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Share edit modal if triggered inside passbook */}
         {showAddModal && (
@@ -1353,6 +1534,7 @@ function MemberFormModal({
     phone: string;
     address: string;
     linkedEmail: string;
+    ledgerPage: string;
     joinedIso: string;
     shares: string;
   };
@@ -1463,6 +1645,17 @@ function MemberFormModal({
                 />
               </div>
             )}
+            <div>
+              <label className="block text-xs font-semibold text-[#35483d] mb-1">খতিয়ান পৃষ্ঠা নং</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={form.ledgerPage}
+                onChange={(e) => onChange({ ...form, ledgerPage: e.target.value })}
+                placeholder="যেমন: ১৮৪–১৮৫"
+                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              />
+            </div>
           </div>
 
           <div>
