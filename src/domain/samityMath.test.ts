@@ -449,3 +449,69 @@ test('week numbers, ledger rows, and monthly report start from config.startIso (
   assert.equal(statusW2.unpaidPreviousWeeks[0].iso, '2026-11-20');
   assert.equal(statusW2.unpaidPreviousWeeks[0].bnSerial, '০১');
 });
+
+test('share history edit/delete preserves ledger page, blocks deleting last baseline, and calculates exact Fariha 5->8 catch-up on 25/12/2026', async () => {
+  const {
+    blankWeeklyEntry,
+    computeShareChangeCatchUp,
+    getLatestShares,
+    removeShareHistoryEntry,
+    updateShareHistoryEntry,
+  } = await import('./samityMath');
+  const { getMemberLedgerPage } = await import('./chorkiMembers');
+
+  const cfg: SamityConfig = { ...DEFAULT_CONFIG, startIso: '2026-11-20', sharePrice: 100 };
+  const fariha: MemberRecord = {
+    ...makeMember(92, 5, '2026-11-20'),
+    name: 'ফারিহা',
+    shareHistory: [
+      { effectiveFrom: '2026-11-20', shares: 5, note: 'খতিয়ান পৃষ্ঠা ১৮৪–১৮৫ · প্রাথমিক শেয়ার' },
+      { effectiveFrom: '2026-12-18', shares: 8, note: 'ভুল তারিখ' },
+    ],
+  };
+
+  // Edit mistaken share-change date 2026-12-18 -> 2026-12-25
+  const edited = updateShareHistoryEntry(fariha, '2026-12-18', '2026-12-25', 8, 'সংশোধিত তারিখ', 25);
+  assert.equal(edited.length, 2);
+  assert.equal(edited[0].effectiveFrom, '2026-11-20');
+  assert.equal(edited[1].effectiveFrom, '2026-12-25');
+  assert.equal(edited[1].shares, 8);
+  assert.equal(getLatestShares(edited), 8);
+
+  // Delete mistaken entry -> drops back cleanly to 5 shares
+  const afterDelete = removeShareHistoryEntry({ ...fariha, shareHistory: edited }, '2026-12-25');
+  assert.equal(afterDelete.length, 1);
+  assert.equal(getLatestShares(afterDelete), 5);
+  assert.equal(getMemberLedgerPage({ ...fariha, shareHistory: afterDelete }), '১৮৪–১৮৫');
+
+  // Cannot delete the final remaining baseline entry
+  assert.throws(() => removeShareHistoryEntry({ ...fariha, shareHistory: afterDelete }, '2026-11-20'));
+
+  // Exact Fariha catch-up math: started 20/11/2026 (5 shares) -> 8 shares (+3), pays on 25/12/2026
+  // Past weeks: 20/11, 27/11, 04/12, 11/12, 18/12 = 5 weeks * 3 shares * 100 = 1,500
+  // 25/12 base (5 shares) = 500, extra (3 shares) = 300, total new week = 800
+  // Combined with new rate = 2,300 (or catch-up + 500 base = 2,000)
+  const calc = computeShareChangeCatchUp(
+    { ...fariha, shareHistory: afterDelete },
+    {
+      '2026-11-20': { ...blankWeeklyEntry('2026-11-20'), savings: 500, paid: true },
+      '2026-11-27': { ...blankWeeklyEntry('2026-11-27'), savings: 500, paid: true },
+      '2026-12-04': { ...blankWeeklyEntry('2026-12-04'), savings: 500, paid: true },
+      '2026-12-11': { ...blankWeeklyEntry('2026-12-11'), savings: 500, paid: true },
+      '2026-12-18': { ...blankWeeklyEntry('2026-12-18'), savings: 500, paid: true },
+    },
+    cfg,
+    '2026-11-20',
+    '2026-12-25',
+    5,
+    8
+  );
+  assert.equal(calc.extraShares, 3);
+  assert.equal(calc.pastWeeksCount, 5);
+  assert.equal(calc.catchUpTotal, 1500);
+  assert.equal(calc.paymentWeekBaseDue, 500);
+  assert.equal(calc.paymentWeekExtraDue, 300);
+  assert.equal(calc.paymentWeekNewDue, 800);
+  assert.equal(calc.suggestedTotalWithBaseOnly, 2000);
+  assert.equal(calc.suggestedTotalWithNewRate, 2300);
+});

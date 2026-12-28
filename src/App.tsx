@@ -1023,11 +1023,14 @@ function ChorkiApp() {
               <MembersView
                 state={samityState}
                 isAdmin={effectiveIsAdmin}
+                selectedFridayIso={selectedFridayIso}
+                collectorName={collectorName}
                 initialAddModalOpen={quickAddMemberTrigger}
                 onClearInitialAddModal={() => setQuickAddMemberTrigger(false)}
                 onSaveMember={handleSaveMember}
                 onDeleteMember={handleDeleteMember}
                 onBulkAddMembers={handleBulkAddMembers}
+                onSaveEntry={handleSaveEntry}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}
               />

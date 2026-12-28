@@ -962,6 +962,44 @@ export function CollectionView({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Expected weekly savings helper & live catch-up/difference indicator */}
+              {(() => {
+                const enteredSavings = clampNonNeg(entryForm.savings);
+                const expectedSavings = entryModal.status.weeklyDue;
+                const diff = round2(enteredSavings - expectedSavings);
+                return (
+                  <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5 text-[#35483d]">
+                      <p>
+                        নির্ধারিত সঞ্চয়:{' '}
+                        <strong className="text-[#14211a] tabular-nums-bn">{formatBnMoney(expectedSavings)}</strong>{' '}
+                        ({toBnDigits(entryModal.status.sharesOnWeek)} শেয়ার)
+                      </p>
+                      {enteredSavings > 0 && diff !== 0 && (
+                        <p className={diff > 0 ? 'text-[#0e5a36] font-semibold' : 'text-[#9e2a20] font-semibold'}>
+                          {diff > 0
+                            ? `+${formatBnMoney(diff)} অতিরিক্ত জমা (যেমন: শেয়ার সমন্বয় / অগ্রিম)`
+                            : `${formatBnMoney(Math.abs(diff))} কম জমা`}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEntryForm((f) => ({
+                          ...f,
+                          paid: true,
+                          savings: String(expectedSavings),
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0e5a36] hover:bg-[#eef6f1] whitespace-nowrap"
+                    >
+                      নির্ধারিত অঙ্ক বসান
+                    </button>
+                  </div>
+                );
+              })()}
+
               <label className="flex items-center gap-2.5 text-sm font-semibold text-[#14211a]">
                 <input
                   type="checkbox"

@@ -325,6 +325,172 @@ export function getLatestShares(history: ShareHistoryEntry[], fallback = 1): num
   return sorted[sorted.length - 1].shares;
 }
 
+/**
+ * Edit an existing share-history entry (effective date, share count, and/or note).
+ * Preserves any "খতিয়ান পৃষ্ঠা ..." note prefix stored on the original entry.
+ */
+export function updateShareHistoryEntry(
+  member: MemberRecord,
+  originalEffectiveFrom: string,
+  nextEffectiveFrom: string,
+  nextShares: number,
+  nextNote: string,
+  maxShares = 25
+): ShareHistoryEntry[] {
+  const safeShares = clampShares(nextShares, maxShares);
+  const existing = member.shareHistory ? [...member.shareHistory] : [];
+  const orig = existing.find((h) => h.effectiveFrom === originalEffectiveFrom);
+  let safeNote = String(nextNote || 'শেয়ার পরিবর্তন').trim().slice(0, SCHEMA_LIMITS.NAME_MAX);
+  if (orig && /খতিয়ান পৃষ্ঠা/.test(orig.note || '') && !/খতিয়ান পৃষ্ঠা/.test(safeNote)) {
+    const pagePart = orig.note.split('·')[0].trim();
+    safeNote = `${pagePart} · ${safeNote}`.slice(0, SCHEMA_LIMITS.NAME_MAX);
+  }
+  const prevTarget =
+    originalEffectiveFrom !== nextEffectiveFrom
+      ? existing.find((h) => h.effectiveFrom === nextEffectiveFrom)
+      : null;
+  if (prevTarget && /খতিয়ান পৃষ্ঠা/.test(prevTarget.note || '') && !/খতিয়ান পৃষ্ঠা/.test(safeNote)) {
+    const pagePart = prevTarget.note.split('·')[0].trim();
+    safeNote = `${pagePart} · ${safeNote}`.slice(0, SCHEMA_LIMITS.NAME_MAX);
+  }
+  const filtered = existing.filter(
+    (h) => h.effectiveFrom !== originalEffectiveFrom && h.effectiveFrom !== nextEffectiveFrom
+  );
+  filtered.push({ effectiveFrom: nextEffectiveFrom, shares: safeShares, note: safeNote });
+  return sortShareHistory(filtered).slice(-SCHEMA_LIMITS.SHARE_HISTORY_MAX);
+}
+
+/**
+ * Delete a mistaken share-history entry by its effectiveFrom Friday.
+ * Always keeps at least 1 baseline entry so a member never loses share history.
+ */
+export function removeShareHistoryEntry(
+  member: MemberRecord,
+  effectiveFrom: string
+): ShareHistoryEntry[] {
+  const existing = sortShareHistory(member.shareHistory || []);
+  if (existing.length <= 1) {
+    throw new Error('অন্তত একটি প্রাথমিক শেয়ার এন্ট্রি অবশ্যই থাকতে হবে। এটি মুছতে পারবেন না, তবে সম্পাদনা করতে পারবেন।');
+  }
+  const target = existing.find((h) => h.effectiveFrom === effectiveFrom);
+  const remaining = existing.filter((h) => h.effectiveFrom !== effectiveFrom);
+  if (remaining.length === 0) {
+    throw new Error('অন্তত একটি প্রাথমিক শেয়ার এন্ট্রি অবশ্যই থাকতে হবে।');
+  }
+  // If deleting an entry that carried the ledger page prefix, keep it on the first remaining entry
+  if (target && /খতিয়ান পৃষ্ঠা/.test(target.note || '')) {
+    const pagePart = target.note.split('·')[0].trim();
+    if (!/খতিয়ান পৃষ্ঠা/.test(remaining[0].note || '')) {
+      remaining[0] = {
+        ...remaining[0],
+        note: `${pagePart}${remaining[0].note ? ` · ${remaining[0].note}` : ''}`.slice(0, SCHEMA_LIMITS.NAME_MAX),
+      };
+    }
+  }
+  return remaining;
+}
+
+export interface ShareCatchUpWeek {
+  iso: string;
+  bnSerial: string;
+  bnDate: string;
+  sharePrice: number;
+  previousDue: number;
+  newDue: number;
+  diffAmount: number;
+  recordedSavings: number;
+  isPaid: boolean;
+}
+
+export interface ShareChangeCatchUpResult {
+  fromIso: string;
+  paymentIso: string;
+  previousShares: number;
+  newShares: number;
+  extraShares: number;
+  pastWeeks: ShareCatchUpWeek[];
+  pastWeeksCount: number;
+  catchUpTotal: number;
+  paymentWeekSharePrice: number;
+  paymentWeekBaseDue: number;
+  paymentWeekExtraDue: number;
+  paymentWeekNewDue: number;
+  existingSavingsOnPaymentDay: number;
+  suggestedTotalWithNewRate: number;
+  suggestedTotalWithBaseOnly: number;
+}
+
+/**
+ * Pure calculator for retroactive share-increase catch-up savings.
+ * Example (Fariha): started 20/11/2026 with 5 shares, increases to 8 (+3) and pays on 25/12/2026:
+ *   - 5 past weeks (20/11..18/12) x 3 extra shares x 100 = 1,500
+ *   - 25/12 base (5 shares x 100) = 500, extra (3 shares x 100) = 300, new week total = 800
+ *   - Total with new rate on 25/12 = 2,300 (or base + catch-up = 2,000)
+ */
+export function computeShareChangeCatchUp(
+  member: MemberRecord,
+  memberEntries: Record<string, WeeklyEntryRecord>,
+  config: SamityConfig,
+  fromIso: string,
+  paymentIso: string,
+  previousShares: number,
+  newShares: number
+): ShareChangeCatchUpResult {
+  const safeFrom = fromIso && isValidIso(fromIso) ? fromIso : member.joinedIso || config.startIso;
+  const minIso = member.joinedIso && member.joinedIso > config.startIso ? member.joinedIso : config.startIso;
+  const effectiveFrom = safeFrom > minIso ? safeFrom : minIso;
+  const extraShares = Math.round(newShares - previousShares);
+
+  const pastWeeks: ShareCatchUpWeek[] = [];
+  let catchUpTotal = 0;
+
+  for (const f of ALL_FRIDAYS) {
+    if (f.iso < effectiveFrom) continue;
+    if (f.iso >= paymentIso) break;
+    const sharePrice = getSharePriceForWeek(config, f.iso);
+    const previousDue = round2(previousShares * sharePrice);
+    const newDue = round2(newShares * sharePrice);
+    const diffAmount = round2(extraShares * sharePrice);
+    const entry = memberEntries[f.iso] || null;
+    pastWeeks.push({
+      iso: f.iso,
+      bnSerial: formatWeekBnSerial(f.iso, config.startIso),
+      bnDate: f.bnDate,
+      sharePrice,
+      previousDue,
+      newDue,
+      diffAmount,
+      recordedSavings: round2(entry?.savings || 0),
+      isPaid: !!(entry && entry.paid),
+    });
+    catchUpTotal = round2(catchUpTotal + diffAmount);
+  }
+
+  const paymentWeekSharePrice = getSharePriceForWeek(config, paymentIso);
+  const paymentWeekBaseDue = round2(previousShares * paymentWeekSharePrice);
+  const paymentWeekExtraDue = round2(extraShares * paymentWeekSharePrice);
+  const paymentWeekNewDue = round2(newShares * paymentWeekSharePrice);
+  const existingSavingsOnPaymentDay = round2(memberEntries[paymentIso]?.savings || 0);
+
+  return {
+    fromIso: effectiveFrom,
+    paymentIso,
+    previousShares,
+    newShares,
+    extraShares,
+    pastWeeks,
+    pastWeeksCount: pastWeeks.length,
+    catchUpTotal,
+    paymentWeekSharePrice,
+    paymentWeekBaseDue,
+    paymentWeekExtraDue,
+    paymentWeekNewDue,
+    existingSavingsOnPaymentDay,
+    suggestedTotalWithNewRate: round2(catchUpTotal + paymentWeekNewDue),
+    suggestedTotalWithBaseOnly: round2(catchUpTotal + paymentWeekBaseDue),
+  };
+}
+
 export function sortRateHistory(history: RateHistoryEntry[]): RateHistoryEntry[] {
   return [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
 }
