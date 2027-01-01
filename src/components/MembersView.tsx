@@ -15,6 +15,7 @@ import {
   Layers,
   Minus,
   AlertCircle,
+  ClipboardList,
 } from 'lucide-react';
 import {
   DEFAULT_SAMITY_ADDRESS,
@@ -56,6 +57,7 @@ import {
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
 import { ConfirmOptions } from './ConfirmDialog';
 import { BulkShareManagerModal } from './BulkShareManagerModal';
+import { PassbookBatchEntryModal } from './PassbookBatchEntryModal';
 
 type MemberFilter = 'active' | 'inactive' | 'all';
 
@@ -70,6 +72,7 @@ export function MembersView({
   onDeleteMember,
   onBulkAddMembers,
   onBatchSaveShareChanges,
+  onBatchSaveEntries,
   onSaveEntry,
   onRequestConfirm,
   onNotify,
@@ -86,6 +89,11 @@ export function MembersView({
   onBatchSaveShareChanges: (
     memberUpdates: MemberRecord[],
     entryUpdates: { member: MemberRecord; entry: WeeklyEntryRecord }[],
+    auditAction: string,
+    auditDetail: string
+  ) => Promise<boolean>;
+  onBatchSaveEntries: (
+    items: { member: MemberRecord; entry: WeeklyEntryRecord }[],
     auditAction: string,
     auditDetail: string
   ) => Promise<boolean>;
@@ -123,6 +131,7 @@ export function MembersView({
   const [showAddModal, setShowAddModal] = useState(initialAddModalOpen);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [showBulkShareModal, setShowBulkShareModal] = useState(false);
+  const [showBatchEntryModal, setShowBatchEntryModal] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [pendingShareDelete, setPendingShareDelete] = useState<{
     member: MemberRecord;
@@ -727,6 +736,14 @@ export function MembersView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowBatchEntryModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5]"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-[#0e5a36]" />
+              <span>একসাথে পাসবই এন্ট্রি</span>
+            </button>
+            <button
+              type="button"
               onClick={() => openEdit(selectedMember)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold"
             >
@@ -1062,7 +1079,17 @@ export function MembersView({
         {/* Weekly Ledger */}
         <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#dde5df] flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-[#14211a]">সাপ্তাহিক পাসবই তালিকা</h3>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="text-base font-bold text-[#14211a]">সাপ্তাহিক পাসবই তালিকা</h3>
+              <button
+                type="button"
+                onClick={() => setShowBatchEntryModal(true)}
+                className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-[11px] font-semibold text-[#093d24] hover:bg-[#dfeee5]"
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-[#0e5a36]" />
+                <span>সব সপ্তাহ একসাথে এন্ট্রি</span>
+              </button>
+            </div>
             <p className="text-xs text-[#4a5d52] tabular-nums-bn">
               নির্ধারিত মোট: <strong>{formatBnMoney(totalExpectedSavings)}</strong> · জমা মোট:{' '}
               <strong className="text-[#0e5a36]">{formatBnMoney(totalRecordedSavings)}</strong>
@@ -1290,6 +1317,27 @@ export function MembersView({
             onClose={() => setShowAddModal(false)}
           />
         )}
+        {showBatchEntryModal && (() => {
+          const orderedActive = state.members
+            .filter((m) => !m.inactive)
+            .sort((a, b) => a.id - b.id);
+          const curIdx = orderedActive.findIndex((m) => m.id === selectedMember.id);
+          const nextMember = curIdx >= 0 && curIdx < orderedActive.length - 1 ? orderedActive[curIdx + 1] : null;
+          return (
+            <PassbookBatchEntryModal
+              state={state}
+              member={selectedMember}
+              initialEndIso={selectedFridayIso}
+              collectorName={collectorName}
+              hasNextMember={!!nextMember}
+              nextMemberLabel={nextMember ? `#${toBnDigits(nextMember.code)} ${nextMember.name}` : undefined}
+              onBatchSaveEntries={onBatchSaveEntries}
+              onSelectNextMember={nextMember ? () => setSelectedMemberId(nextMember.id) : undefined}
+              onNotify={onNotify}
+              onClose={() => setShowBatchEntryModal(false)}
+            />
+          );
+        })()}
         {/* Smart Delete Share History Dialog when linked entry exists */}
         {pendingShareDelete && (
           <div

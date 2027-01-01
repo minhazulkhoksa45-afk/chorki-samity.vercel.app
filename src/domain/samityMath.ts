@@ -995,6 +995,70 @@ export function buildSingleUntickEntry(
   };
 }
 
+export interface PassbookRowDraft {
+  paid: boolean;
+  savings: string;
+  withdraw: string;
+  loanOut: string;
+  loanIn: string;
+  charge: string;
+  fine: string;
+  note: string;
+}
+
+export function passbookDraftFromEntry(entry: WeeklyEntryRecord | null | undefined): PassbookRowDraft {
+  return {
+    paid: !!entry?.paid,
+    savings: entry && entry.savings > 0 ? String(entry.savings) : '',
+    withdraw: entry && entry.withdraw > 0 ? String(entry.withdraw) : '',
+    loanOut: entry && entry.loanOut > 0 ? String(entry.loanOut) : '',
+    loanIn: entry && entry.loanIn > 0 ? String(entry.loanIn) : '',
+    charge: entry && entry.charge > 0 ? String(entry.charge) : '',
+    fine: entry && entry.fine > 0 ? String(entry.fine) : '',
+    note: entry?.note || '',
+  };
+}
+
+/** Whether a passbook row draft differs from the stored entry on that Friday */
+export function isPassbookDraftDirty(
+  existing: WeeklyEntryRecord | null | undefined,
+  draft: PassbookRowDraft
+): boolean {
+  const prevPaid = !!existing?.paid;
+  if (draft.paid !== prevPaid) return true;
+  if (clampNonNeg(draft.savings) !== round2(existing?.savings || 0)) return true;
+  if (clampNonNeg(draft.withdraw) !== round2(existing?.withdraw || 0)) return true;
+  if (clampNonNeg(draft.loanOut) !== round2(existing?.loanOut || 0)) return true;
+  if (clampNonNeg(draft.loanIn) !== round2(existing?.loanIn || 0)) return true;
+  if (clampNonNeg(draft.charge) !== round2(existing?.charge || 0)) return true;
+  if (clampNonNeg(draft.fine) !== round2(existing?.fine || 0)) return true;
+  if (draft.note.trim().slice(0, SCHEMA_LIMITS.NOTE_MAX) !== (existing?.note || '').trim()) return true;
+  return false;
+}
+
+/** Build a WeeklyEntryRecord from a passbook row draft while preserving covers & fine waiver fields */
+export function buildPassbookDraftEntry(
+  existing: WeeklyEntryRecord | null | undefined,
+  iso: string,
+  draft: PassbookRowDraft,
+  collectorName: string
+): WeeklyEntryRecord {
+  const prev = existing || blankWeeklyEntry(iso);
+  return {
+    ...prev,
+    iso,
+    paid: draft.paid,
+    savings: clampNonNeg(draft.savings),
+    withdraw: clampNonNeg(draft.withdraw),
+    loanOut: clampNonNeg(draft.loanOut),
+    loanIn: clampNonNeg(draft.loanIn),
+    charge: clampNonNeg(draft.charge),
+    fine: clampNonNeg(draft.fine),
+    note: draft.note.trim().slice(0, SCHEMA_LIMITS.NOTE_MAX),
+    collector: collectorName,
+  };
+}
+
 /**
  * Pure transition: Individual per-week fine waiver (supports FULL waive, PARTIAL waive, or RESTORE).
  * Only modifies THIS week's own fine, never wiping any separately recorded arrearsFine!

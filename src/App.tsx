@@ -1136,6 +1136,7 @@ function ChorkiApp() {
                 onDeleteMember={handleDeleteMember}
                 onBulkAddMembers={handleBulkAddMembers}
                 onBatchSaveShareChanges={handleBatchSaveShareChanges}
+                onBatchSaveEntries={handleBatchSaveEntries}
                 onSaveEntry={handleSaveEntry}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}

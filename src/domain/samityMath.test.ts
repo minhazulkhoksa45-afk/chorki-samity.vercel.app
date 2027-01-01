@@ -697,4 +697,55 @@ test('mid-cycle member appears only from joinedIso, pays fine-free pre-joining a
   assert.equal(unpaidCalc.suggestedFullArrearsTotal, 3000);
 });
 
+test('multi-week passbook batch entry helpers detect dirty rows cleanly and preserve covers and fine waivers', async () => {
+  const {
+    blankWeeklyEntry,
+    buildPassbookDraftEntry,
+    isPassbookDraftDirty,
+    passbookDraftFromEntry,
+  } = await import('./samityMath');
+
+  // Empty row -> blank draft is NOT dirty
+  const blankDraft = passbookDraftFromEntry(null);
+  assert.equal(isPassbookDraftDirty(null, blankDraft), false);
+
+  // Typing savings marks row dirty and builds clean entry
+  const filledDraft = { ...blankDraft, paid: true, savings: '500', loanOut: '2000', note: 'নতুন ঋণ' };
+  assert.equal(isPassbookDraftDirty(null, filledDraft), true);
+  const built = buildPassbookDraftEntry(null, '2026-11-27', filledDraft, 'ক্যাশিয়ার');
+  assert.equal(built.paid, true);
+  assert.equal(built.savings, 500);
+  assert.equal(built.loanOut, 2000);
+  assert.equal(built.collector, 'ক্যাশিয়ার');
+  assert.equal(built.note, 'নতুন ঋণ');
+
+  // Editing an existing entry with covers & waiver preserves those hidden fields intact
+  const existing = {
+    ...blankWeeklyEntry('2026-12-11'),
+    paid: true,
+    savings: 1200,
+    covers: ['2026-11-20', '2026-11-27', '2026-12-04'],
+    arrearsFine: 20,
+    fine: 20,
+    fineWaived: true,
+    waivedAmount: 10,
+    waiveNote: 'অসুস্থতা',
+    note: 'যোগদান বকেয়া',
+  };
+  const roundTripDraft = passbookDraftFromEntry(existing);
+  assert.equal(isPassbookDraftDirty(existing, roundTripDraft), false);
+
+  const editedDraft = { ...roundTripDraft, loanIn: '500' };
+  assert.equal(isPassbookDraftDirty(existing, editedDraft), true);
+  const updated = buildPassbookDraftEntry(existing, '2026-12-11', editedDraft, 'সভাপতি');
+  assert.equal(updated.savings, 1200);
+  assert.equal(updated.loanIn, 500);
+  assert.deepEqual(updated.covers, ['2026-11-20', '2026-11-27', '2026-12-04']);
+  assert.equal(updated.arrearsFine, 20);
+  assert.equal(updated.fineWaived, true);
+  assert.equal(updated.waivedAmount, 10);
+  assert.equal(updated.waiveNote, 'অসুস্থতা');
+});
+
+
 
