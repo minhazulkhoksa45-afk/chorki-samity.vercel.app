@@ -146,6 +146,9 @@ export interface MemberWeekStatus {
   totalPreviousSavingsDue: number;
   totalPreviousFineDue: number;
   totalThisWeekCashDue: number;
+  isJoiningWeek?: boolean;
+  preJoiningWeeksCount?: number;
+  preJoiningSavingsDue?: number;
 }
 
 export interface UnpaidWeekBreakdown {
@@ -159,6 +162,7 @@ export interface UnpaidWeekBreakdown {
   netFine: number;
   fineWaived: boolean;
   waiveNote: string;
+  isPreJoining?: boolean;
 }
 
 export interface MemberLedgerRow {

@@ -391,9 +391,27 @@ export function removeShareHistoryEntry(
 }
 
 /**
+ * Whether a member belongs in the collection list / weekly report on a given Friday.
+ * Members only appear starting from their joining date (joinedIso).
+ */
+export function isMemberActiveForWeek(
+  member: MemberRecord,
+  iso: string,
+  configStartIso?: string
+): boolean {
+  if (member.inactive) return false;
+  const effectiveJoin =
+    member.joinedIso && isValidIso(member.joinedIso) && (!configStartIso || member.joinedIso > configStartIso)
+      ? member.joinedIso
+      : configStartIso || '';
+  return !effectiveJoin || iso >= effectiveJoin;
+}
+
+/**
  * Pick the smartest default Friday to start retroactive share catch-up calculations.
- * If the member already had an earlier share change before `targetIso`, default to that
- * date (so chained increases 3->4->6 never double-count earlier weeks!).
+ * Starts from samity startIso (even for mid-cycle joiners, so extra shares always cover
+ * every week since the samity began). If the member already had an earlier share change
+ * before `targetIso`, default to that date (so chained increases 3->4->6 never double-count).
  */
 export function getSmartCatchUpFromIso(
   member: MemberRecord,
@@ -401,13 +419,11 @@ export function getSmartCatchUpFromIso(
   configStartIso: string,
   excludeEffectiveFrom?: string | null
 ): string {
-  const minIso =
-    member.joinedIso && isValidIso(member.joinedIso) && member.joinedIso > configStartIso
-      ? member.joinedIso
-      : configStartIso;
-  const priorChanges = sortShareHistory(member.shareHistory || []).filter(
-    (h) => h.effectiveFrom < targetIso && h.effectiveFrom !== excludeEffectiveFrom
-  );
+  const minIso = configStartIso;
+  // Skip the initial baseline entry (index 0) so mid-cycle members still catch up from samity startIso
+  const priorChanges = sortShareHistory(member.shareHistory || [])
+    .slice(1)
+    .filter((h) => h.effectiveFrom < targetIso && h.effectiveFrom !== excludeEffectiveFrom);
   if (priorChanges.length > 0) {
     const latestPrior = priorChanges[priorChanges.length - 1].effectiveFrom;
     return latestPrior > minIso ? latestPrior : minIso;
@@ -473,10 +489,7 @@ export function computeShareChangeCatchUp(
   previousShares: number,
   newShares: number
 ): ShareChangeCatchUpResult {
-  const minIso =
-    member.joinedIso && isValidIso(member.joinedIso) && member.joinedIso > config.startIso
-      ? member.joinedIso
-      : config.startIso;
+  const minIso = config.startIso;
   const safeFrom = fromIso && isValidIso(fromIso) ? fromIso : minIso;
   const effectiveFrom = safeFrom > minIso ? safeFrom : minIso;
   const extraShares = Math.round(newShares - previousShares);
@@ -530,8 +543,9 @@ export function computeShareChangeCatchUp(
     pastExpectedAtNewRate = round2(pastExpectedAtNewRate + newDue);
     if (!coveredByIso) {
       alreadyPaidPastSavings = round2(alreadyPaidPastSavings + recordedSavings);
-    } else {
-      // If a past week was marked covered by an earlier catch-up payment, count its base as already paid
+    } else if (coveredByIso < effectiveFrom || coveredByIso >= paymentIso) {
+      // Only credit previousDue when the covering payment lies outside [effectiveFrom, paymentIso),
+      // otherwise its full savings (own + covered weeks) was already counted on the covering Friday!
       alreadyPaidPastSavings = round2(alreadyPaidPastSavings + previousDue);
     }
   }
@@ -810,25 +824,32 @@ export function computeMemberWeekStatus(
   const coveredByIso = !isPaidSelf && paidMap[iso] && paidMap[iso] !== 'self' ? paidMap[iso] : null;
   const isPaid = isPaidSelf || !!coveredByIso;
 
-  const startIso = member.joinedIso && member.joinedIso > config.startIso ? member.joinedIso : config.startIso;
+  const memberJoinIso =
+    member.joinedIso && isValidIso(member.joinedIso) && member.joinedIso > config.startIso
+      ? member.joinedIso
+      : config.startIso;
+  const isJoiningWeek = memberJoinIso > config.startIso && iso === memberJoinIso;
   const maxRefIso = cutoffIso && isValidIso(cutoffIso) ? cutoffIso : iso;
   const unpaidPreviousWeeks: UnpaidWeekBreakdown[] = [];
 
   for (const f of ALL_FRIDAYS) {
-    if (f.iso < startIso) continue;
+    if (f.iso < config.startIso) continue;
     if (f.iso >= iso) break;
     if (f.iso > maxRefIso) break;
     if (paidMap[f.iso]) continue;
 
+    const isPreJoining = f.iso < memberJoinIso;
     const prevEntry = memberEntries[f.iso] || null;
     const prevShares = getSharesForWeek(member, f.iso);
     const prevSavingsDue = round2(prevShares * getSharePriceForWeek(config, f.iso));
-    const prevBaseFine = getFineForWeek(config, f.iso);
-    const prevWaived = prevEntry ? !!prevEntry.fineWaived : false;
-    const prevWaivedAmt = prevWaived
-      ? prevBaseFine
-      : round2(Math.min(prevBaseFine, prevEntry?.waivedAmount || 0));
-    const prevNetFine = round2(Math.max(0, prevBaseFine - prevWaivedAmt));
+    const prevBaseFine = isPreJoining ? 0 : getFineForWeek(config, f.iso);
+    const prevWaived = !isPreJoining && prevEntry ? !!prevEntry.fineWaived : false;
+    const prevWaivedAmt = isPreJoining
+      ? 0
+      : prevWaived
+        ? prevBaseFine
+        : round2(Math.min(prevBaseFine, prevEntry?.waivedAmount || 0));
+    const prevNetFine = isPreJoining ? 0 : round2(Math.max(0, prevBaseFine - prevWaivedAmt));
 
     unpaidPreviousWeeks.push({
       iso: f.iso,
@@ -841,13 +862,14 @@ export function computeMemberWeekStatus(
       netFine: prevNetFine,
       fineWaived: prevWaived,
       waiveNote: prevEntry?.waiveNote || '',
+      isPreJoining,
     });
   }
 
   // Isolate ONLY this week's own fine (never mixing arrearsFine collected together!)
   const arrearsFinePaid = isPaidSelf ? resolveEntryArrearsFine(memberEntries, entry, config) : 0;
   const ownRecordedFine = entry ? round2(Math.max(0, (entry.fine || 0) - arrearsFinePaid)) : 0;
-  const isOverdueSelf = iso < (cutoffIso || todayIso()) && !isPaid && iso >= startIso;
+  const isOverdueSelf = iso < (cutoffIso || todayIso()) && !isPaid && iso >= memberJoinIso;
   const hasExplicitWaiver = !!(entry && (entry.fineWaived || (entry.waivedAmount || 0) > 0));
 
   const baseFine = entry && (ownRecordedFine > 0 || hasExplicitWaiver)
@@ -870,8 +892,13 @@ export function computeMemberWeekStatus(
   const totalPreviousFineDue = round2(
     unpaidPreviousWeeks.reduce((sum, w) => sum + w.netFine, 0)
   );
+  const preJoiningWeeks = unpaidPreviousWeeks.filter((w) => w.isPreJoining);
+  const preJoiningWeeksCount = preJoiningWeeks.length;
+  const preJoiningSavingsDue = round2(
+    preJoiningWeeks.reduce((sum, w) => sum + w.savingsDue, 0)
+  );
 
-  // Default cash due for ONLY THIS Friday (does NOT silently add previous weeks!)
+  // Default cash due for ONLY THIS Friday (does NOT silently add normal previous weeks!)
   const totalThisWeekCashDue = round2(weeklyDue + suggestedCharge + netFine);
 
   return {
@@ -894,6 +921,9 @@ export function computeMemberWeekStatus(
     totalPreviousSavingsDue,
     totalPreviousFineDue,
     totalThisWeekCashDue,
+    isJoiningWeek,
+    preJoiningWeeksCount,
+    preJoiningSavingsDue,
   };
 }
 
@@ -912,13 +942,23 @@ export function buildSingleTickEntry(
 ): WeeklyEntryRecord {
   const status = computeMemberWeekStatus(member, entries, iso, config, iso);
   const prevEntry = status.entry;
+  // On a late-joining member's joining Friday, automatically collect fine-free pre-joining arrears
+  const autoPreJoiningIsos = status.isJoiningWeek
+    ? status.unpaidPreviousWeeks.filter((w) => w.isPreJoining).map((w) => w.iso)
+    : [];
+  const effectiveSelectedIsos = Array.from(new Set([...selectedArrearIsos, ...autoPreJoiningIsos]));
   const validArrears = status.unpaidPreviousWeeks.filter((w) =>
-    selectedArrearIsos.includes(w.iso)
+    effectiveSelectedIsos.includes(w.iso)
   );
 
   const arrearsSavings = round2(validArrears.reduce((s, w) => s + w.savingsDue, 0));
   const arrearsFine = round2(validArrears.reduce((s, w) => s + w.netFine, 0));
   const ownFine = prevEntry?.fineWaived ? 0 : status.netFine;
+  const preJoiningCount = validArrears.filter((w) => w.isPreJoining).length;
+  const autoNote =
+    preJoiningCount > 0 && !prevEntry?.note
+      ? `যোগদান বকেয়া (${toBnDigits(preJoiningCount)} সপ্তাহ, জরিমানা ব্যতিত) সহ আদায়`
+      : prevEntry?.note || '';
 
   return {
     ...(prevEntry || blankWeeklyEntry(iso)),
@@ -930,6 +970,7 @@ export function buildSingleTickEntry(
     fine: round2(ownFine + arrearsFine),
     arrearsFine,
     collector: collectorName,
+    note: autoNote.slice(0, SCHEMA_LIMITS.NOTE_MAX),
   };
 }
 
@@ -1304,7 +1345,7 @@ export function computeWeeklyReport(
       }
     }
 
-    if (m.inactive) continue;
+    if (!isMemberActiveForWeek(m, fri.iso, state.config.startIso)) continue;
     activeCount++;
     const st = computeMemberWeekStatus(m, entries, fri.iso, state.config, fri.iso);
     expectedSavings += st.weeklyDue;
@@ -1412,7 +1453,7 @@ export function computeArrearsWatchlist(
 ): ArrearsWatchItem[] {
   const items: ArrearsWatchItem[] = [];
   for (const m of state.members) {
-    if (m.inactive) continue;
+    if (!isMemberActiveForWeek(m, iso, state.config.startIso)) continue;
     const entries = state.entriesByMember[memberDocId(m.id)] || {};
     const st = computeMemberWeekStatus(m, entries, iso, state.config, iso);
     const missedWeeks = st.unpaidPreviousWeeks.length;

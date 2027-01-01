@@ -32,6 +32,7 @@ import {
   formatIsoToBnDate,
   formatWeekBnSerial,
   FRI_BY_ISO,
+  isMemberActiveForWeek,
   memberDocId,
   memberMatchesQuery,
   MONTH_LIST,
@@ -150,8 +151,13 @@ export function CollectionView({
   );
 
   const rows = useMemo(() => {
-    return activeMembers.map((member) => {
+    const out: { member: MemberRecord; entries: Record<string, WeeklyEntryRecord>; status: MemberWeekStatus }[] = [];
+    for (const member of activeMembers) {
       const entries = state.entriesByMember[memberDocId(member.id)] || {};
+      const hasEntryOnWeek = !!entries[selectedFridayIso];
+      if (!isMemberActiveForWeek(member, selectedFridayIso, state.config.startIso) && !hasEntryOnWeek) {
+        continue;
+      }
       const status = computeMemberWeekStatus(
         member,
         entries,
@@ -159,8 +165,9 @@ export function CollectionView({
         state.config,
         selectedFridayIso
       );
-      return { member, entries, status };
-    });
+      out.push({ member, entries, status });
+    }
+    return out;
   }, [activeMembers, state.entriesByMember, selectedFridayIso, state.config]);
 
   const filteredRows = useMemo(() => {
@@ -255,9 +262,11 @@ export function CollectionView({
           explicitlySelectedArrears
         );
         const extraLabel =
-          next.covers.length > 0
-            ? ` (সাথে নির্বাচিত ${toBnDigits(next.covers.length)}টি বকেয়া সপ্তাহ)`
-            : ' (শুধুমাত্র এই সপ্তাহ)';
+          status.isJoiningWeek && (status.preJoiningWeeksCount || 0) > 0 && explicitlySelectedArrears.length === 0
+            ? ` (যোগদান বকেয়া ${toBnDigits(status.preJoiningWeeksCount || 0)} সপ্তাহ, জরিমানা ব্যতিত সহ)`
+            : next.covers.length > 0
+              ? ` (সাথে নির্বাচিত ${toBnDigits(next.covers.length)}টি বকেয়া সপ্তাহ)`
+              : ' (শুধুমাত্র এই সপ্তাহ)';
         const ok = await onSaveEntry(
           member,
           next,
@@ -612,11 +621,18 @@ export function CollectionView({
             {filteredRows.map(({ member, entries, status }) => {
               const isExpanded = expandedMemberId === member.id;
               const selectedArrears = selectedArrearsByMember[member.id] || [];
+              const autoPreJoiningIsos =
+                status.isJoiningWeek && !status.isPaid
+                  ? status.unpaidPreviousWeeks.filter((w) => w.isPreJoining).map((w) => w.iso)
+                  : [];
+              const effectiveSelectedArrears = Array.from(
+                new Set([...selectedArrears, ...autoPreJoiningIsos])
+              );
               const extraSavings = status.unpaidPreviousWeeks
-                .filter((w) => selectedArrears.includes(w.iso))
+                .filter((w) => effectiveSelectedArrears.includes(w.iso))
                 .reduce((s, w) => s + w.savingsDue, 0);
               const extraFine = status.unpaidPreviousWeeks
-                .filter((w) => selectedArrears.includes(w.iso))
+                .filter((w) => effectiveSelectedArrears.includes(w.iso))
                 .reduce((s, w) => s + w.netFine, 0);
               const totalToCollectNow = round2(status.weeklyDue + status.suggestedCharge + status.netFine + extraSavings + extraFine);
 
@@ -653,6 +669,11 @@ export function CollectionView({
                               · পৃষ্ঠা {getMemberLedgerPage(member)}
                             </span>
                           )}
+                          {status.isJoiningWeek && !status.isPaid && (
+                            <span className="text-xs font-semibold text-[#8a5700]">
+                              · নতুন যোগদান
+                            </span>
+                          )}
                           {status.isPaidSelf && (
                             <span className="text-xs font-semibold text-[#0e5a36]">
                               · আদায় হয়েছে
@@ -670,9 +691,14 @@ export function CollectionView({
                           {status.suggestedCharge > 0 ? ` · চার্জ ${formatBnMoney(status.suggestedCharge)}` : ''}
                           {status.entry?.loanIn ? ` · ঋণ আদায় ${formatBnMoney(status.entry.loanIn)}` : ''}
                           {status.entry?.loanOut ? ` · নতুন ঋণ ${formatBnMoney(status.entry.loanOut)}` : ''}
-                          {status.unpaidPreviousWeeks.length > 0 ? (
+                          {(status.preJoiningWeeksCount || 0) > 0 && !status.isPaid ? (
+                            <span className="text-[#0e5a36] font-semibold">
+                              {' '}· যোগদান বকেয়া: {toBnDigits(status.preJoiningWeeksCount || 0)} সপ্তাহ ({formatBnMoney(status.preJoiningSavingsDue || 0)}, জরিমানা ৳০)
+                            </span>
+                          ) : ''}
+                          {status.unpaidPreviousWeeks.some((w) => !w.isPreJoining) ? (
                             <span className="text-[#9e2a20] font-semibold">
-                              {' '}· পূর্বের বকেয়া: {toBnDigits(status.unpaidPreviousWeeks.length)} সপ্তাহ (সঞ্চয় {formatBnMoney(status.totalPreviousSavingsDue)}, জরিমানা {formatBnMoney(status.totalPreviousFineDue)})
+                              {' '}· পূর্বের বকেয়া: {toBnDigits(status.unpaidPreviousWeeks.filter((w) => !w.isPreJoining).length)} সপ্তাহ (সঞ্চয় {formatBnMoney(status.unpaidPreviousWeeks.filter((w) => !w.isPreJoining).reduce((s, w) => s + w.savingsDue, 0))}, জরিমানা {formatBnMoney(status.totalPreviousFineDue)})
                             </span>
                           ) : ''}
                         </p>
@@ -706,9 +732,11 @@ export function CollectionView({
                         <p className="text-[11px] text-[#64756a]">
                           {status.isPaidSelf
                             ? 'মোট আদায়'
-                            : selectedArrears.length > 0
-                              ? `এই + ${toBnDigits(selectedArrears.length)} বকেয়া`
-                              : 'শুধু এই সপ্তাহ'}
+                            : autoPreJoiningIsos.length > 0 && selectedArrears.length === 0
+                              ? 'যোগদান বকেয়া সহ'
+                              : selectedArrears.length > 0
+                                ? `এই + ${toBnDigits(effectiveSelectedArrears.length)} বকেয়া`
+                                : 'শুধু এই সপ্তাহ'}
                         </p>
                       </div>
 
@@ -766,50 +794,58 @@ export function CollectionView({
 
                       <div className="divide-y divide-[#e3eae5] border-t border-b border-[#e3eae5]">
                         {status.unpaidPreviousWeeks.map((w: UnpaidWeekBreakdown) => {
-                          const checked = selectedArrears.includes(w.iso);
+                          const isAutoJoining = status.isJoiningWeek && !!w.isPreJoining && !status.isPaid;
+                          const checked = isAutoJoining || selectedArrears.includes(w.iso);
                           const existingPrevEntry = entries[w.iso] || null;
                           return (
                             <div
                               key={w.iso}
                               className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                             >
-                              <label className="flex items-start gap-2.5 cursor-pointer min-w-0">
+                              <label className={`flex items-start gap-2.5 min-w-0 ${isAutoJoining ? 'cursor-default' : 'cursor-pointer'}`}>
                                 <input
                                   type="checkbox"
                                   checked={checked}
+                                  disabled={isAutoJoining}
                                   onChange={() => toggleArrearSelection(member.id, w.iso)}
-                                  className="mt-1 w-4 h-4 accent-[#0e5a36] rounded shrink-0"
+                                  className="mt-1 w-4 h-4 accent-[#0e5a36] rounded shrink-0 disabled:opacity-75"
                                 />
                                 <span className="text-xs text-[#14211a] tabular-nums-bn leading-relaxed">
                                   <strong>সপ্তাহ #{w.bnSerial} ({w.bnDate})</strong> · {toBnDigits(w.sharesOnWeek)} শেয়ার · সঞ্চয় {formatBnMoney(w.savingsDue)} · জরিমানা{' '}
-                                  <strong className={w.netFine > 0 ? 'text-[#9e2a20]' : 'text-[#0e5a36]'}>
-                                    {w.fineWaived
-                                      ? 'সম্পূর্ণ মাফ'
-                                      : w.waivedAmount > 0
-                                        ? `${formatBnMoney(w.netFine)} (মাফ ${formatBnMoney(w.waivedAmount)})`
-                                        : formatBnMoney(w.netFine)}
-                                  </strong>
+                                  {w.isPreJoining ? (
+                                    <strong className="text-[#0e5a36]">৳০ (জরিমানা ব্যতিত · যোগদানের আগে)</strong>
+                                  ) : (
+                                    <strong className={w.netFine > 0 ? 'text-[#9e2a20]' : 'text-[#0e5a36]'}>
+                                      {w.fineWaived
+                                        ? 'সম্পূর্ণ মাফ'
+                                        : w.waivedAmount > 0
+                                          ? `${formatBnMoney(w.netFine)} (মাফ ${formatBnMoney(w.waivedAmount)})`
+                                          : formatBnMoney(w.netFine)}
+                                    </strong>
+                                  )}
                                   {w.waiveNote && (
                                     <span className="text-[#5d7065] block">কারণ: {w.waiveNote}</span>
                                   )}
                                 </span>
                               </label>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openWaiverModal(
-                                    member,
-                                    w.iso,
-                                    `#${w.bnSerial} (${w.bnDate})`,
-                                    w.baseFine,
-                                    existingPrevEntry
-                                  )
-                                }
-                                className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fcf5e0] text-xs font-semibold text-[#5c4503] hover:bg-[#f6e8bd] transition-colors whitespace-nowrap"
-                              >
-                                {w.fineWaived || w.waivedAmount > 0 ? 'মাফ পরিবর্তন' : 'এই সপ্তাহের জরিমানা মাফ'}
-                              </button>
+                              {!w.isPreJoining && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openWaiverModal(
+                                      member,
+                                      w.iso,
+                                      `#${w.bnSerial} (${w.bnDate})`,
+                                      w.baseFine,
+                                      existingPrevEntry
+                                    )
+                                  }
+                                  className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fcf5e0] text-xs font-semibold text-[#5c4503] hover:bg-[#f6e8bd] transition-colors whitespace-nowrap"
+                                >
+                                  {w.fineWaived || w.waivedAmount > 0 ? 'মাফ পরিবর্তন' : 'এই সপ্তাহের জরিমানা মাফ'}
+                                </button>
+                              )}
                             </div>
                           );
                         })}

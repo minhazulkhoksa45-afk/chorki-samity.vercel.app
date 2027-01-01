@@ -35,7 +35,9 @@ export function MemberPortalView({
     for (const r of ledger.rows) {
       if ((r.hasEntry || r.coveredByIso) && r.iso > maxIso) maxIso = r.iso;
     }
-    return ledger.rows.filter((r) => r.iso >= (member.joinedIso || config.startIso) && r.iso <= maxIso);
+    return ledger.rows.filter(
+      (r) => (r.iso >= (member.joinedIso || config.startIso) && r.iso <= maxIso) || !!r.coveredByIso
+    );
   }, [ledger.rows, config.startIso, member.joinedIso]);
 
   const sortedHistory = useMemo(

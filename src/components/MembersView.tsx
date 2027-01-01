@@ -19,6 +19,7 @@ import {
 import {
   DEFAULT_SAMITY_ADDRESS,
   MemberRecord,
+  SamityConfig,
   SamityState,
   ShareHistoryEntry,
   WeeklyEntryRecord,
@@ -670,7 +671,9 @@ export function MembersView({
       if (h.effectiveFrom > maxIso) maxIso = h.effectiveFrom;
     }
     const activeRows = selectedLedger.rows.filter(
-      (r) => r.iso >= (selectedMember.joinedIso || state.config.startIso) && r.iso <= maxIso
+      (r) =>
+        (r.iso >= (selectedMember.joinedIso || state.config.startIso) && r.iso <= maxIso) ||
+        !!r.coveredByIso
     );
     const memberEntries = state.entriesByMember[memberDocId(selectedMember.id)] || {};
     const changeMap: Record<string, { prevShares: number; nextShares: number }> = {};
@@ -1281,6 +1284,7 @@ export function MembersView({
             form={form}
             maxShares={state.config.maxShares}
             startIso={state.config.startIso}
+            config={state.config}
             onChange={setForm}
             onSubmit={submitMemberForm}
             onClose={() => setShowAddModal(false)}
@@ -1543,6 +1547,7 @@ export function MembersView({
           form={form}
           maxShares={state.config.maxShares}
           startIso={state.config.startIso}
+          config={state.config}
           onChange={setForm}
           onSubmit={submitMemberForm}
           onClose={() => setShowAddModal(false)}
@@ -1614,6 +1619,7 @@ function MemberFormModal({
   form,
   maxShares,
   startIso,
+  config,
   onChange,
   onSubmit,
   onClose,
@@ -1631,10 +1637,28 @@ function MemberFormModal({
   };
   maxShares: number;
   startIso: string;
+  config: SamityConfig;
   onChange: (next: any) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
 }) {
+  const preJoiningPreview = useMemo(() => {
+    if (editing || !form.joinedIso || form.joinedIso <= startIso) return null;
+    const shares = clampShares(form.shares, maxShares);
+    const pastFridays = ALL_FRIDAYS.filter((f) => f.iso >= startIso && f.iso < form.joinedIso);
+    if (pastFridays.length === 0) return null;
+    const arrearsSavings = round2(
+      pastFridays.reduce((sum, f) => sum + shares * getSharePriceForWeek(config, f.iso), 0)
+    );
+    const joinWeekDue = round2(shares * getSharePriceForWeek(config, form.joinedIso));
+    return {
+      weeksCount: pastFridays.length,
+      arrearsSavings,
+      joinWeekDue,
+      totalFirstDay: round2(arrearsSavings + joinWeekDue),
+    };
+  }, [editing, form.joinedIso, form.shares, maxShares, startIso, config]);
+
   return (
     <div
       role="dialog"
@@ -1748,6 +1772,15 @@ function MemberFormModal({
               />
             </div>
           </div>
+
+          {preJoiningPreview && (
+            <div className="bg-[#eef7f1] border border-[#b9d9c6] rounded-xl px-3.5 py-2.5 text-xs text-[#093d24] leading-relaxed tabular-nums-bn">
+              <p className="font-bold">যোগদানের দিন জরিমানা ব্যতিত বকেয়া হিসাব:</p>
+              <p className="mt-0.5">
+                আগের <strong>{toBnDigits(preJoiningPreview.weeksCount)} সপ্তাহে</strong> আদায়ের তালিকায় নাম থাকবে না। যোগদানের দিন পূর্বের বকেয়া <strong>{formatBnMoney(preJoiningPreview.arrearsSavings)}</strong> (জরিমানা ৳০) + ওই সপ্তাহের <strong>{formatBnMoney(preJoiningPreview.joinWeekDue)}</strong> = মোট <strong>{formatBnMoney(preJoiningPreview.totalFirstDay)}</strong>।
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-[#35483d] mb-1">

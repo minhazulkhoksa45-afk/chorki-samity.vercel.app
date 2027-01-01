@@ -593,3 +593,108 @@ test('smart share increase handles unpaid arrears, chained increases without dou
   assert.equal(impact.revertedEntry?.note, '');
 });
 
+test('mid-cycle member appears only from joinedIso, pays fine-free pre-joining arrears on joining day, and pays full extra-share arrears without double counting', async () => {
+  const {
+    blankWeeklyEntry,
+    buildSingleTickEntry,
+    computeArrearsWatchlist,
+    computeMemberWeekStatus,
+    computeShareChangeCatchUp,
+    computeWeeklyReport,
+    getSmartCatchUpFromIso,
+    isMemberActiveForWeek,
+  } = await import('./samityMath');
+
+  const cfg: SamityConfig = {
+    ...DEFAULT_CONFIG,
+    startIso: '2026-11-20',
+    sharePrice: 100,
+    finePerWeek: 10,
+  };
+  const baseMember = makeMember(1, 2, '2026-11-20');
+  const lateMember: MemberRecord = {
+    ...makeMember(103, 3, '2026-12-11'), // Week #04
+    name: 'নতুন সদস্য করিম',
+    joinedIso: '2026-12-11',
+    shareHistory: [{ effectiveFrom: '2026-12-11', shares: 3, note: 'প্রাথমিক শেয়ার' }],
+  };
+
+  // 1. Visibility: absent before joinedIso (W1..W3), present from W4 onward
+  assert.equal(isMemberActiveForWeek(lateMember, '2026-11-20', cfg.startIso), false);
+  assert.equal(isMemberActiveForWeek(lateMember, '2026-11-27', cfg.startIso), false);
+  assert.equal(isMemberActiveForWeek(lateMember, '2026-12-04', cfg.startIso), false);
+  assert.equal(isMemberActiveForWeek(lateMember, '2026-12-11', cfg.startIso), true);
+  assert.equal(isMemberActiveForWeek(lateMember, '2026-12-18', cfg.startIso), true);
+
+  const stateBefore: SamityState = {
+    config: cfg,
+    officers: [],
+    members: [baseMember, lateMember],
+    entriesByMember: {},
+    cashEntries: [],
+    auditLogs: [],
+  };
+  // On W3 (before lateMember joined), weekly report & watchlist count ONLY baseMember
+  const repW3 = computeWeeklyReport(stateBefore, '2026-12-04');
+  assert.equal(repW3.activeCount, 1);
+  assert.equal(repW3.expectedSavings, 200);
+  const watchW3 = computeArrearsWatchlist(stateBefore, '2026-12-04');
+  assert.deepEqual(watchW3.map((w) => w.member.id), [1]);
+
+  // On W4 (joining day), weekly report includes BOTH members
+  const repW4 = computeWeeklyReport(stateBefore, '2026-12-11');
+  assert.equal(repW4.activeCount, 2);
+  assert.equal(repW4.expectedSavings, 500);
+
+  // 2. Joining day status: 3 pre-joining weeks with ZERO fine
+  const stJoin = computeMemberWeekStatus(lateMember, {}, '2026-12-11', cfg, '2026-12-11');
+  assert.equal(stJoin.isJoiningWeek, true);
+  assert.equal(stJoin.preJoiningWeeksCount, 3);
+  assert.equal(stJoin.preJoiningSavingsDue, 900);
+  assert.equal(stJoin.totalPreviousFineDue, 0);
+  assert.equal(stJoin.unpaidPreviousWeeks.every((w) => w.isPreJoining && w.netFine === 0), true);
+
+  // 3. Single tick on joining day auto-collects 3 pre-joining weeks (900) + W4 (300) = 1200 with 0 fine
+  const joinEntry = buildSingleTickEntry(lateMember, {}, '2026-12-11', cfg, 'সভাপতি');
+  assert.equal(joinEntry.paid, true);
+  assert.equal(joinEntry.savings, 1200);
+  assert.equal(joinEntry.fine, 0);
+  assert.equal(joinEntry.arrearsFine, 0);
+  assert.deepEqual(joinEntry.covers, ['2026-11-20', '2026-11-27', '2026-12-04']);
+
+  // If member misses W5 after joining, W5 accrues fine while W1..W3 stay covered
+  const stW6Missed = computeMemberWeekStatus(
+    lateMember,
+    { '2026-12-11': joinEntry },
+    '2026-12-25',
+    cfg,
+    '2026-12-25'
+  );
+  assert.equal(stW6Missed.unpaidPreviousWeeks.length, 1);
+  assert.equal(stW6Missed.unpaidPreviousWeeks[0].iso, '2026-12-18');
+  assert.equal(stW6Missed.unpaidPreviousWeeks[0].isPreJoining, false);
+  assert.equal(stW6Missed.unpaidPreviousWeeks[0].netFine, 10);
+
+  // 4. Share increase 3 -> 5 on W6 (2026-12-25) after paying W4 (1200 covering W1..W3) + W5 (300)
+  // Must calculate extra 2 shares for ALL 5 past weeks (W1..W5) with NO double counting!
+  const entriesPaid = {
+    '2026-12-11': joinEntry,
+    '2026-12-18': { ...blankWeeklyEntry('2026-12-18'), paid: true, savings: 300 },
+  };
+  const fromIso = getSmartCatchUpFromIso(lateMember, '2026-12-25', cfg.startIso);
+  assert.equal(fromIso, '2026-11-20');
+  const shareCalc = computeShareChangeCatchUp(lateMember, entriesPaid, cfg, fromIso, '2026-12-25', 3, 5);
+  assert.equal(shareCalc.pastWeeksCount, 5);
+  assert.equal(shareCalc.alreadyPaidPastSavings, 1500);
+  assert.equal(shareCalc.pastShortfallTotal, 1000); // 5 weeks x 2 extra x 100
+  assert.equal(shareCalc.paymentWeekNewDue, 500);
+  assert.equal(shareCalc.suggestedFullArrearsTotal, 1500); // 1200 + 300 + 1500 = 3000 = 6 x 500!
+
+  // 5. Unpaid mid-cycle joiner increases 3 -> 5 on W6 -> covers all 5 missed weeks + W6 = 3000
+  const unpaidCalc = computeShareChangeCatchUp(lateMember, {}, cfg, fromIso, '2026-12-25', 3, 5);
+  assert.equal(unpaidCalc.unpaidPastWeeksCount, 5);
+  assert.equal(unpaidCalc.alreadyPaidPastSavings, 0);
+  assert.equal(unpaidCalc.suggestedFullArrearsTotal, 3000);
+});
+
+
