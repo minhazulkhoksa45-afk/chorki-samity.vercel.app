@@ -255,6 +255,40 @@ service cloud.firestore {
         && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
     }
 
+    function isSignedNumber(v) {
+      return (v is int || v is float) && v >= -100000000 && v <= 100000000;
+    }
+
+    function isValidNotice(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'category', 'pinned', 'dateIso', 'authorName', 'createdAt', 'updatedAt', 'createdBy'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'category', 'pinned', 'dateIso', 'authorName', 'createdAt', 'updatedAt', 'createdBy'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1000
+        && data.category in ['general', 'meeting', 'holiday', 'rule']
+        && data.pinned is bool
+        && isValidIso(data.dateIso)
+        && data.authorName is string && data.authorName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128;
+    }
+
+    function isValidWeekClosing(data) {
+      return data.keys().hasAll(['iso', 'expectedCash', 'countedCash', 'diff', 'note', 'locked', 'closedBy', 'closedAt', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['iso', 'expectedCash', 'countedCash', 'diff', 'note', 'locked', 'closedBy', 'closedAt', 'updatedAt', 'updatedBy'])
+        && isValidIso(data.iso)
+        && isSignedNumber(data.expectedCash)
+        && isSignedNumber(data.countedCash)
+        && isSignedNumber(data.diff)
+        && data.note is string && data.note.size() <= 240
+        && data.locked is bool
+        && data.closedBy is string && data.closedBy.size() <= 80
+        && data.closedAt is timestamp
+        && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
+    }
+
     // ==================== COLLECTIONS ====================
 
     // Startup connectivity check doc (non-PII)
@@ -420,6 +454,37 @@ service cloud.firestore {
         isAdmin()
         || (isStaff() && existing().role == 'member')
       );
+    }
+
+    // Cooperative notice board (staff manage, approved/verified members read)
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && (isStaff() || isVerified() || isUidApprovedMemberAny());
+      allow list: if isStaff() || isVerified() || isUidApprovedMemberAny();
+      allow create: if isValidId(noticeId) && isValidNotice(incoming()) && isStaff()
+        && incoming().id == noticeId
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(noticeId) && isValidNotice(incoming()) && isStaff()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'pinned', 'dateIso', 'authorName', 'updatedAt']);
+      allow delete: if isValidId(noticeId) && isStaff();
+    }
+
+    // Friday cash closing & lock records (staff can close; only Admin can unlock/edit locked weeks)
+    match /weekClosings/{iso} {
+      allow get: if isValidIso(iso) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidIso(iso) && isValidWeekClosing(incoming()) && isStaff()
+        && incoming().iso == iso
+        && incoming().closedAt == request.time;
+      allow update: if isValidIso(iso) && isValidWeekClosing(incoming())
+        && incoming().iso == existing().iso
+        && incoming().closedAt == existing().closedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['expectedCash', 'countedCash', 'diff', 'note', 'locked', 'closedBy', 'updatedAt', 'updatedBy'])
+        && (isAdmin() || (isStaff() && existing().locked == false));
+      allow delete: if isValidIso(iso) && isAdmin();
     }
   }
 }

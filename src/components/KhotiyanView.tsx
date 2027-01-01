@@ -143,8 +143,8 @@ export function KhotiyanView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3 no-print">
         <div>
-          <h2 className="text-2xl font-bold text-[#14211a]">সমিতির পূর্ণ খতিয়ান</h2>
-          <p className="text-sm text-[#4a5d52] mt-0.5">
+          <h2 className="text-2xl font-bold text-[#111e2e]">সমিতির পূর্ণ খতিয়ান</h2>
+          <p className="text-sm text-[#4e6075] mt-0.5">
             নির্বাচিত শুক্রবার পর্যন্ত সকল সক্রিয় সদস্যের সঞ্চয়, ঋণ, সার্ভিস চার্জ ও জরিমানার প্রিন্টযোগ্য রেজিস্টার।
           </p>
         </div>
@@ -153,7 +153,7 @@ export function KhotiyanView({
             aria-label="খতিয়ানের তারিখ নির্বাচন"
             value={selectedFridayIso}
             onChange={(e) => onSelectFriday(e.target.value)}
-            className="h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
+            className="h-10 px-3 rounded-lg border border-[#cbd5e1] bg-white text-sm"
           >
             {fridayOptions.map((f) => (
               <option key={f.iso} value={f.iso}>
@@ -164,15 +164,15 @@ export function KhotiyanView({
           <button
             type="button"
             onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold hover:bg-[#eef3ef] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold hover:bg-[#edf1f6] whitespace-nowrap"
           >
-            <Download className="w-4 h-4 text-[#0e5a36]" />
+            <Download className="w-4 h-4 text-[#0f766e]" />
             <span>CSV ডাউনলোড</span>
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
             <span>A4 প্রিন্ট করুন</span>
@@ -189,11 +189,11 @@ export function KhotiyanView({
         </p>
       </div>
 
-      <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden print-table-wrap">
+      <section className="bg-white border border-[#dde3ec] rounded-xl overflow-hidden print-table-wrap">
         <div className="overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#093d24] text-white text-xs">
+              <tr className="bg-[#0f2744] text-white text-xs">
                 <th className="py-3 px-2.5 text-left whitespace-nowrap">ক্রমিক</th>
                 <th className="py-3 px-2.5 text-left whitespace-nowrap">সদস্যের নাম</th>
                 <th className="py-3 px-2.5 text-center whitespace-nowrap">পৃষ্ঠা নং</th>
@@ -207,16 +207,16 @@ export function KhotiyanView({
                 <th className="py-3 px-2.5 text-center whitespace-nowrap">অবস্থা</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#ebf0ec]">
+            <tbody className="divide-y divide-[#e8edf3]">
               {reportRows.map((r) => (
-                <tr key={r.member.id} className="cv-auto-table-row hover:bg-[#f9fbfa]">
-                  <td className="py-2.5 px-2.5 tabular-nums-bn font-semibold text-[#0e5a36]">
+                <tr key={r.member.id} className="cv-auto-table-row hover:bg-[#f8fafc]">
+                  <td className="py-2.5 px-2.5 tabular-nums-bn font-semibold text-[#0f766e]">
                     {toBnDigits(r.member.code)}
                   </td>
-                  <td className="py-2.5 px-2.5 font-medium text-[#14211a] whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 font-medium text-[#111e2e] whitespace-nowrap">
                     {r.member.name}
                   </td>
-                  <td className="py-2.5 px-2.5 text-center tabular-nums-bn text-[#54665c] whitespace-nowrap">
+                  <td className="py-2.5 px-2.5 text-center tabular-nums-bn text-[#586a7e] whitespace-nowrap">
                     {getMemberLedgerPage(r.member) || '—'}
                   </td>
                   <td className="py-2.5 px-2.5 text-center tabular-nums-bn">{toBnDigits(r.shares)}</td>
@@ -235,11 +235,11 @@ export function KhotiyanView({
                   <td className="py-2.5 px-2.5 text-right tabular-nums-bn">
                     {r.fineTill > 0 ? formatBnMoney(r.fineTill) : '—'}
                   </td>
-                  <td className="py-2.5 px-2.5 text-right tabular-nums-bn text-[#8a6706]">
+                  <td className="py-2.5 px-2.5 text-right tabular-nums-bn text-[#92400e]">
                     {r.waivedTill > 0 ? formatBnMoney(r.waivedTill) : '—'}
                   </td>
                   <td className="py-2.5 px-2.5 text-center text-xs font-semibold">
-                    <span className={r.paid ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}>
+                    <span className={r.paid ? 'text-[#0f766e]' : 'text-[#b91c1c]'}>
                       {r.paid ? 'আদায়' : 'বাকি'}
                     </span>
                   </td>
@@ -247,7 +247,7 @@ export function KhotiyanView({
               ))}
             </tbody>
             <tfoot>
-              <tr className="bg-[#f4f7f5] font-bold text-[#14211a] border-t-2 border-[#c8d4cc] tabular-nums-bn">
+              <tr className="bg-[#f4f6f9] font-bold text-[#111e2e] border-t-2 border-[#cbd5e1] tabular-nums-bn">
                 <td colSpan={3} className="py-3 px-2.5">সর্বমোট ({toBnDigits(reportRows.length)} জন)</td>
                 <td className="py-3 px-2.5 text-center">{toBnDigits(totals.shares)}</td>
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.weekSavings)}</td>
@@ -255,7 +255,7 @@ export function KhotiyanView({
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.loanTill)}</td>
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.chargeTill)}</td>
                 <td className="py-3 px-2.5 text-right">{formatBnMoney(totals.fineTill)}</td>
-                <td className="py-3 px-2.5 text-right text-[#8a6706]">{formatBnMoney(totals.waivedTill)}</td>
+                <td className="py-3 px-2.5 text-right text-[#92400e]">{formatBnMoney(totals.waivedTill)}</td>
                 <td />
               </tr>
             </tfoot>

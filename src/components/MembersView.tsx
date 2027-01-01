@@ -728,7 +728,7 @@ export function MembersView({
           <button
             type="button"
             onClick={() => setSelectedMemberId(null)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#c8d4cc] bg-white text-sm font-semibold text-[#14211a] hover:bg-[#eef3ef]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#cbd5e1] bg-white text-sm font-semibold text-[#111e2e] hover:bg-[#edf1f6]"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>সদস্য তালিকায় ফিরুন</span>
@@ -737,15 +737,15 @@ export function MembersView({
             <button
               type="button"
               onClick={() => setShowBatchEntryModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0f766e] bg-[#eefaf8] text-xs font-semibold text-[#0f2744] hover:bg-[#d9f3ee]"
             >
-              <ClipboardList className="w-3.5 h-3.5 text-[#0e5a36]" />
+              <ClipboardList className="w-3.5 h-3.5 text-[#0f766e]" />
               <span>একসাথে পাসবই এন্ট্রি</span>
             </button>
             <button
               type="button"
               onClick={() => openEdit(selectedMember)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>তথ্য সম্পাদনা</span>
@@ -753,7 +753,7 @@ export function MembersView({
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>পাসবই প্রিন্ট</span>
@@ -762,45 +762,45 @@ export function MembersView({
         </div>
 
         {/* Passbook Summary */}
-        <section className="bg-white border border-[#dde5df] rounded-xl p-5 sm:p-6 space-y-4">
+        <section className="bg-white border border-[#dde3ec] rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold text-[#a17a0a]">
+              <p className="text-xs font-semibold text-[#b45309]">
                 সদস্য নং #{toBnDigits(selectedMember.code)}
                 {getMemberLedgerPage(selectedMember) ? ` · খতিয়ান পৃষ্ঠা ${getMemberLedgerPage(selectedMember)}` : ''}
                 {' '}· যোগদান {formatIsoToBnDate(selectedMember.joinedIso)}
                 {selectedMember.inactive ? ' · নিষ্ক্রিয়' : ''}
               </p>
-              <h2 className="text-2xl font-bold text-[#14211a] mt-0.5">{selectedMember.name}</h2>
-              <p className="text-sm text-[#4a5d52]">
+              <h2 className="text-2xl font-bold text-[#111e2e] mt-0.5">{selectedMember.name}</h2>
+              <p className="text-sm text-[#4e6075]">
                 পিতা/স্বামী: {selectedMember.guardian || '—'} · মোবাইল: {selectedMember.phone ? toBnDigits(selectedMember.phone) : '—'}
                 {selectedMember.linkedEmail ? ` · গ্রাহক লগইন: ${selectedMember.linkedEmail}` : ''}
               </p>
             </div>
             <div className="text-left sm:text-right">
-              <p className="text-xs text-[#54665c]">সর্বশেষ শেয়ার</p>
-              <p className="text-xl font-bold text-[#0e5a36] tabular-nums-bn">
+              <p className="text-xs text-[#586a7e]">সর্বশেষ শেয়ার</p>
+              <p className="text-xl font-bold text-[#0f766e] tabular-nums-bn">
                 {toBnDigits(getLatestShares(selectedMember.shareHistory, selectedMember.currentShares))}টি শেয়ার
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-[#ebf0ec]">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-4 border-t border-[#e8edf3]">
             <div>
-              <p className="text-xs text-[#54665c]">নিট সঞ্চয় জমা</p>
-              <p className="text-lg font-bold text-[#0e5a36] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.totalSavings)}</p>
+              <p className="text-xs text-[#586a7e]">নিট সঞ্চয় জমা</p>
+              <p className="text-lg font-bold text-[#0f766e] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.totalSavings)}</p>
             </div>
             <div>
-              <p className="text-xs text-[#54665c]">ঋণ বাকি</p>
-              <p className="text-lg font-bold text-[#14211a] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.loanBalance)}</p>
+              <p className="text-xs text-[#586a7e]">ঋণ বাকি</p>
+              <p className="text-lg font-bold text-[#111e2e] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.loanBalance)}</p>
             </div>
             <div>
-              <p className="text-xs text-[#54665c]">মোট চার্জ</p>
-              <p className="text-lg font-bold text-[#14211a] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.totalCharge)}</p>
+              <p className="text-xs text-[#586a7e]">মোট চার্জ</p>
+              <p className="text-lg font-bold text-[#111e2e] tabular-nums-bn mt-0.5">{formatBnMoney(selectedLedger.totalCharge)}</p>
             </div>
             <div>
-              <p className="text-xs text-[#54665c]">জরিমানা আদায় / মাফ</p>
-              <p className="text-lg font-bold text-[#14211a] tabular-nums-bn mt-0.5">
+              <p className="text-xs text-[#586a7e]">জরিমানা আদায় / মাফ</p>
+              <p className="text-lg font-bold text-[#111e2e] tabular-nums-bn mt-0.5">
                 {formatBnMoney(selectedLedger.totalFine)} / {formatBnMoney(selectedLedger.totalWaived)}
               </p>
             </div>
@@ -808,17 +808,17 @@ export function MembersView({
         </section>
 
         {/* Effective-Dated Share History Manager */}
-        <section className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-4 no-print">
+        <section className="bg-white border border-[#dde3ec] rounded-xl p-5 space-y-4 no-print">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-[#14211a]">শেয়ার পরিবর্তন</h3>
-              <p className="text-xs text-[#4a5d52] mt-0.5">
+              <h3 className="text-base font-bold text-[#111e2e]">শেয়ার পরিবর্তন</h3>
+              <p className="text-xs text-[#4e6075] mt-0.5">
                 ভুল হলে <strong>সম্পাদনা</strong> বা <strong>মুছুন</strong> করুন। শেয়ার বাড়ালে বকেয়া সহ একসাথে হিসাব হবে।
               </p>
             </div>
           </div>
 
-          <ul className="divide-y divide-[#ebf0ec] border-t border-b border-[#ebf0ec]">
+          <ul className="divide-y divide-[#e8edf3] border-t border-b border-[#e8edf3]">
             {sortedHistory.map((h, idx) => {
               const prev = idx > 0 ? sortedHistory[idx - 1] : null;
               const diff = prev ? h.shares - prev.shares : 0;
@@ -833,34 +833,34 @@ export function MembersView({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-semibold text-[#14211a] tabular-nums-bn">
+                      <span className="font-semibold text-[#111e2e] tabular-nums-bn">
                         {formatIsoToBnDate(h.effectiveFrom)} (সপ্তাহ #{formatWeekBnSerial(h.effectiveFrom, state.config.startIso)}) থেকে {toBnDigits(h.shares)}টি শেয়ার
                       </span>
-                      <span className="text-xs text-[#4a5d52] tabular-nums-bn">
+                      <span className="text-xs text-[#4e6075] tabular-nums-bn">
                         · {formatBnMoney(h.shares * weekPrice)}/সপ্তাহ
                       </span>
                       {idx === 0 ? (
-                        <span className="text-[11px] font-semibold text-[#4a5d52]">(প্রাথমিক)</span>
+                        <span className="text-[11px] font-semibold text-[#4e6075]">(প্রাথমিক)</span>
                       ) : diff !== 0 ? (
                         <span
                           className={`text-[11px] font-semibold ${
-                            diff > 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'
+                            diff > 0 ? 'text-[#0f766e]' : 'text-[#b91c1c]'
                           }`}
                         >
                           ({diff > 0 ? `+${toBnDigits(diff)}` : toBnDigits(diff)} শেয়ার)
                         </span>
                       ) : null}
                     </div>
-                    <p className="text-xs text-[#54665c] mt-0.5">{h.note || '—'}</p>
+                    <p className="text-xs text-[#586a7e] mt-0.5">{h.note || '—'}</p>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => startEditShareHistory(h)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#111e2e] hover:bg-[#f4f6f9]"
                     >
-                      <Edit3 className="w-3.5 h-3.5 text-[#0e5a36]" />
+                      <Edit3 className="w-3.5 h-3.5 text-[#0f766e]" />
                       <span>সম্পাদনা</span>
                     </button>
                     <button
@@ -872,7 +872,7 @@ export function MembersView({
                           ? 'প্রাথমিক শেয়ার এন্ট্রি মুছা যাবে না — সম্পাদনা করুন'
                           : 'ভুল শেয়ার এন্ট্রি মুছুন'
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e7c5c2] bg-white text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2] disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e7c5c2] bg-white text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2] disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>মুছুন</span>
@@ -885,14 +885,14 @@ export function MembersView({
 
           <form onSubmit={handleSaveShareChange} className="space-y-4 pt-1">
             {editingHistoryIso && (
-              <div className="bg-[#eef6f1] border border-[#b9d9c6] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#093d24]">
+              <div className="bg-[#eef6f1] border border-[#b9d9c6] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0f2744]">
                 <span>
                   <strong>সম্পাদনা করছেন:</strong> {formatIsoToBnDate(editingHistoryIso)} তারিখের শেয়ার রেকর্ড
                 </span>
                 <button
                   type="button"
                   onClick={cancelEditShareHistory}
-                  className="font-semibold underline hover:text-[#0e5a36]"
+                  className="font-semibold underline hover:text-[#0f766e]"
                 >
                   বাতিল
                 </button>
@@ -901,7 +901,7 @@ export function MembersView({
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
               <div className="sm:col-span-5">
-                <label htmlFor="share-from" className="block text-xs font-semibold text-[#35483d] mb-1">
+                <label htmlFor="share-from" className="block text-xs font-semibold text-[#334155] mb-1">
                   কোন শুক্রবার থেকে বদলাবে?
                 </label>
                 <select
@@ -918,7 +918,7 @@ export function MembersView({
                       setCatchUpAmountOverride('');
                     }
                   }}
-                  className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm font-medium"
+                  className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white text-sm font-medium"
                 >
                   {getVisibleFridayOptions(state.config.startIso, shareChangeDate, 52).map((f) => (
                     <option key={f.iso} value={f.iso}>
@@ -929,7 +929,7 @@ export function MembersView({
               </div>
 
               <div className="sm:col-span-4">
-                <label htmlFor="share-count" className="block text-xs font-semibold text-[#35483d] mb-1">
+                <label htmlFor="share-count" className="block text-xs font-semibold text-[#334155] mb-1">
                   নতুন শেয়ার সংখ্যা
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -941,7 +941,7 @@ export function MembersView({
                       setShareChangeCount(String(Math.max(1, cur - 1)));
                       setCatchUpAmountOverride('');
                     }}
-                    className="w-10 h-10 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] inline-flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-xl border border-[#cbd5e1] bg-white hover:bg-[#f4f6f9] inline-flex items-center justify-center shrink-0"
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -955,7 +955,7 @@ export function MembersView({
                       setShareChangeCount(e.target.value);
                       setCatchUpAmountOverride('');
                     }}
-                    className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] text-center text-base font-bold text-[#0e5a36] tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] text-center text-base font-bold text-[#0f766e] tabular-nums-bn"
                   />
                   <button
                     type="button"
@@ -965,7 +965,7 @@ export function MembersView({
                       setShareChangeCount(String(Math.min(state.config.maxShares, cur + 1)));
                       setCatchUpAmountOverride('');
                     }}
-                    className="w-10 h-10 rounded-xl bg-[#0e5a36] text-white hover:bg-[#093d24] inline-flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-xl bg-[#0f766e] text-white hover:bg-[#0f2744] inline-flex items-center justify-center shrink-0"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -975,7 +975,7 @@ export function MembersView({
               <div className="sm:col-span-3">
                 <button
                   type="submit"
-                  className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] whitespace-nowrap"
+                  className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0f766e] text-white text-sm font-semibold hover:bg-[#0f2744] whitespace-nowrap"
                 >
                   {editingHistoryIso ? <Edit3 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                   <span>{editingHistoryIso ? 'আপডেট' : 'সংরক্ষণ করুন'}</span>
@@ -1001,14 +1001,14 @@ export function MembersView({
                     }}
                     className={`text-left p-3.5 rounded-xl border transition-colors ${
                       recordCatchUp
-                        ? 'bg-[#eef7f1] border-[#0e5a36] text-[#093d24]'
-                        : 'bg-white border-[#dde5df] text-[#35483d] hover:bg-[#f7faf8]'
+                        ? 'bg-[#eefaf8] border-[#0f766e] text-[#0f2744]'
+                        : 'bg-white border-[#dde3ec] text-[#334155] hover:bg-[#f7f9fc]'
                     }`}
                   >
                     <p className="text-sm font-bold">বকেয়া সহ সমন্বয়</p>
-                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4a5d52]">
+                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4e6075]">
                       আগের জমা {formatBnMoney(catchUpCalc.alreadyPaidPastSavings)} · আজ দেবেন{' '}
-                      <strong className="text-[#0e5a36]">{formatBnMoney(catchUpCalc.suggestedFullArrearsTotal)}</strong>
+                      <strong className="text-[#0f766e]">{formatBnMoney(catchUpCalc.suggestedFullArrearsTotal)}</strong>
                     </p>
                     {catchUpCalc.unpaidPastWeeksCount > 0 && (
                       <p className="text-[11px] text-[#8a5700] mt-1 inline-flex items-center gap-1">
@@ -1026,21 +1026,21 @@ export function MembersView({
                     }}
                     className={`text-left p-3.5 rounded-xl border transition-colors ${
                       !recordCatchUp
-                        ? 'bg-[#eef7f1] border-[#0e5a36] text-[#093d24]'
-                        : 'bg-white border-[#dde5df] text-[#35483d] hover:bg-[#f7faf8]'
+                        ? 'bg-[#eefaf8] border-[#0f766e] text-[#0f2744]'
+                        : 'bg-white border-[#dde3ec] text-[#334155] hover:bg-[#f7f9fc]'
                     }`}
                   >
                     <p className="text-sm font-bold">শুধু আজ থেকে নতুন হার</p>
-                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4a5d52]">
+                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4e6075]">
                       আগের সপ্তাহগুলো আগের মতোই থাকবে · এখন থেকে {formatBnMoney(catchUpCalc.paymentWeekNewDue)}/সপ্তাহ
                     </p>
                   </button>
                 </div>
 
                 {recordCatchUp && (
-                  <div className="bg-[#f7faf8] border border-[#d5dfd8] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div className="bg-[#f7f9fc] border border-[#d5dfd8] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                     <div>
-                      <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                      <label className="block text-xs font-semibold text-[#334155] mb-1">
                         আজ কত টাকা জমা নিলেন (৳)
                       </label>
                       <input
@@ -1053,11 +1053,11 @@ export function MembersView({
                             : String(catchUpCalc.suggestedFullArrearsTotal)
                         }
                         onChange={(e) => setCatchUpAmountOverride(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#0e5a36] bg-white text-base font-bold text-[#0e5a36] tabular-nums-bn"
+                        className="w-full h-10 px-3 rounded-xl border border-[#0f766e] bg-white text-base font-bold text-[#0f766e] tabular-nums-bn"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                      <label className="block text-xs font-semibold text-[#334155] mb-1">
                         নোট (ঐচ্ছিক)
                       </label>
                       <input
@@ -1066,7 +1066,7 @@ export function MembersView({
                         value={shareChangeNote}
                         onChange={(e) => setShareChangeNote(e.target.value)}
                         placeholder="যেমন: সদস্যের অনুরোধে"
-                        className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm"
+                        className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white text-sm"
                       />
                     </div>
                   </div>
@@ -1077,24 +1077,24 @@ export function MembersView({
         </section>
 
         {/* Weekly Ledger */}
-        <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#dde5df] flex flex-wrap items-center justify-between gap-2">
+        <section className="bg-white border border-[#dde3ec] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#dde3ec] flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="text-base font-bold text-[#14211a]">সাপ্তাহিক পাসবই তালিকা</h3>
+              <h3 className="text-base font-bold text-[#111e2e]">সাপ্তাহিক পাসবই তালিকা</h3>
               <button
                 type="button"
                 onClick={() => setShowBatchEntryModal(true)}
-                className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-[11px] font-semibold text-[#093d24] hover:bg-[#dfeee5]"
+                className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#0f766e] bg-[#eefaf8] text-[11px] font-semibold text-[#0f2744] hover:bg-[#d9f3ee]"
               >
-                <ClipboardList className="w-3.5 h-3.5 text-[#0e5a36]" />
+                <ClipboardList className="w-3.5 h-3.5 text-[#0f766e]" />
                 <span>সব সপ্তাহ একসাথে এন্ট্রি</span>
               </button>
             </div>
-            <p className="text-xs text-[#4a5d52] tabular-nums-bn">
+            <p className="text-xs text-[#4e6075] tabular-nums-bn">
               নির্ধারিত মোট: <strong>{formatBnMoney(totalExpectedSavings)}</strong> · জমা মোট:{' '}
-              <strong className="text-[#0e5a36]">{formatBnMoney(totalRecordedSavings)}</strong>
+              <strong className="text-[#0f766e]">{formatBnMoney(totalRecordedSavings)}</strong>
               {savingsVariance !== 0 && (
-                <span className={savingsVariance > 0 ? ' text-[#0e5a36]' : ' text-[#9e2a20]'}>
+                <span className={savingsVariance > 0 ? ' text-[#0f766e]' : ' text-[#b91c1c]'}>
                   {' '}
                   · ({savingsVariance > 0 ? `অতিরিক্ত ${formatBnMoney(savingsVariance)}` : `বাকি ${formatBnMoney(Math.abs(savingsVariance))}`})
                 </span>
@@ -1104,7 +1104,7 @@ export function MembersView({
           <div className="overflow-x-auto">
             <table className="w-full text-sm border-collapse">
               <thead>
-                <tr className="bg-[#f4f7f5] text-xs font-semibold text-[#35483d] border-b border-[#dde5df]">
+                <tr className="bg-[#f4f6f9] text-xs font-semibold text-[#334155] border-b border-[#dde3ec]">
                   <th className="py-2.5 px-3 text-left whitespace-nowrap">সপ্তাহ</th>
                   <th className="py-2.5 px-3 text-left whitespace-nowrap">তারিখ</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap">শেয়ার</th>
@@ -1117,18 +1117,18 @@ export function MembersView({
                   <th className="py-2.5 px-3 text-right whitespace-nowrap no-print">সম্পাদনা</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#ebf0ec]">
+              <tbody className="divide-y divide-[#e8edf3]">
                 {activeRows.map((row) => {
                   const changeInfo = changeMap[row.iso];
                   const isExtraDeposit = row.savings > row.weeklyDue && row.weeklyDue > 0;
                   return (
-                    <tr key={row.iso} className="hover:bg-[#f9fbfa]">
+                    <tr key={row.iso} className="hover:bg-[#f8fafc]">
                       <td className="py-2.5 px-3 tabular-nums-bn">#{row.bnSerial}</td>
                       <td className="py-2.5 px-3 tabular-nums-bn whitespace-nowrap">{row.bnDate}</td>
                       <td className="py-2.5 px-3 text-center tabular-nums-bn whitespace-nowrap">
                         <span>{toBnDigits(row.sharesOnWeek)}</span>
                         {changeInfo && changeInfo.prevShares !== changeInfo.nextShares && (
-                          <span className="block text-[10px] font-semibold text-[#0e5a36]">
+                          <span className="block text-[10px] font-semibold text-[#0f766e]">
                             {toBnDigits(changeInfo.prevShares)}→{toBnDigits(changeInfo.nextShares)}
                           </span>
                         )}
@@ -1136,7 +1136,7 @@ export function MembersView({
                       <td className="py-2.5 px-3 text-right tabular-nums-bn">{formatBnMoney(row.weeklyDue)}</td>
                       <td className="py-2.5 px-3 text-right tabular-nums-bn">
                         {row.savings > 0 ? (
-                          <span className={isExtraDeposit ? 'font-bold text-[#0e5a36]' : ''}>
+                          <span className={isExtraDeposit ? 'font-bold text-[#0f766e]' : ''}>
                             {formatBnMoney(row.savings)}
                           </span>
                         ) : (
@@ -1148,12 +1148,12 @@ export function MembersView({
                       <td className="py-2.5 px-3 text-right tabular-nums-bn">
                         {row.fine > 0 ? formatBnMoney(row.fine) : row.waivedAmount > 0 ? `মাফ ${formatBnMoney(row.waivedAmount)}` : '—'}
                       </td>
-                      <td className="py-2.5 px-3 text-xs text-[#4a5d52]">
+                      <td className="py-2.5 px-3 text-xs text-[#4e6075]">
                         <div>
                           {row.paid ? 'আদায়' : row.coveredByIso ? `${formatIsoToBnDate(row.coveredByIso)} তারিখে` : row.fineWaived ? 'মাফকৃত' : 'বাকি'}
                         </div>
                         {row.note && (
-                          <div className="text-[11px] text-[#5d7065] max-w-[240px] truncate" title={row.note}>
+                          <div className="text-[11px] text-[#607387] max-w-[240px] truncate" title={row.note}>
                             {row.note}
                           </div>
                         )}
@@ -1175,7 +1175,7 @@ export function MembersView({
                               note: existing?.note || '',
                             });
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#c8d4cc] bg-white text-[11px] font-semibold text-[#0e5a36] hover:bg-[#eef6f1] whitespace-nowrap"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#cbd5e1] bg-white text-[11px] font-semibold text-[#0f766e] hover:bg-[#eef6f1] whitespace-nowrap"
                         >
                           <Edit3 className="w-3 h-3" />
                           <span>এন্ট্রি</span>
@@ -1226,27 +1226,27 @@ export function MembersView({
                 setPassbookEditIso(null);
                 onNotify(`${formatIsoToBnDate(passbookEditIso)} তারিখের হিসাব সংরক্ষিত হয়েছে।`);
               }}
-              className="w-full max-w-lg bg-white border border-[#dde5df] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
+              className="w-full max-w-lg bg-white border border-[#dde3ec] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
             >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde3ec]">
                 <div>
-                  <h3 className="text-lg font-bold text-[#14211a]">{selectedMember.name}</h3>
-                  <p className="text-xs text-[#54665c]">
+                  <h3 className="text-lg font-bold text-[#111e2e]">{selectedMember.name}</h3>
+                  <p className="text-xs text-[#586a7e]">
                     সপ্তাহ #{formatWeekBnSerial(passbookEditIso, state.config.startIso)} ({formatIsoToBnDate(passbookEditIso)}) · নির্ধারিত {formatBnMoney(getSharesForWeek(selectedMember, passbookEditIso) * getSharePriceForWeek(state.config, passbookEditIso))}
                   </p>
                 </div>
-                <button type="button" onClick={() => setPassbookEditIso(null)} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f7f5]">
+                <button type="button" onClick={() => setPassbookEditIso(null)} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f6f9]">
                   <X className="w-5 h-5" />
                 </button>
               </div>
               <div className="p-5 space-y-3.5 overflow-y-auto">
-                <div className="flex items-center justify-between gap-2 bg-[#f4f7f5] border border-[#dde5df] rounded-lg px-3 py-2 text-xs">
-                  <label className="flex items-center gap-2 font-semibold text-[#14211a]">
+                <div className="flex items-center justify-between gap-2 bg-[#f4f6f9] border border-[#dde3ec] rounded-lg px-3 py-2 text-xs">
+                  <label className="flex items-center gap-2 font-semibold text-[#111e2e]">
                     <input
                       type="checkbox"
                       checked={passbookEditForm.paid}
                       onChange={(e) => setPassbookEditForm((f) => ({ ...f, paid: e.target.checked }))}
-                      className="w-4 h-4 accent-[#0e5a36]"
+                      className="w-4 h-4 accent-[#0f766e]"
                     />
                     <span>পরিশোধিত</span>
                   </label>
@@ -1256,47 +1256,47 @@ export function MembersView({
                       const due = getSharesForWeek(selectedMember, passbookEditIso) * getSharePriceForWeek(state.config, passbookEditIso);
                       setPassbookEditForm((f) => ({ ...f, paid: true, savings: String(due) }));
                     }}
-                    className="px-2.5 py-1 rounded border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0e5a36]"
+                    className="px-2.5 py-1 rounded border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0f766e]"
                   >
                     নির্ধারিত অঙ্ক বসান
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">সঞ্চয় জমা (৳)</label>
-                    <input type="number" min={0} step="0.5" value={passbookEditForm.savings} onChange={(e) => setPassbookEditForm((f) => ({ ...f, savings: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">সঞ্চয় জমা (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.savings} onChange={(e) => setPassbookEditForm((f) => ({ ...f, savings: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">উত্তোলন (৳)</label>
-                    <input type="number" min={0} step="0.5" value={passbookEditForm.withdraw} onChange={(e) => setPassbookEditForm((f) => ({ ...f, withdraw: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">উত্তোলন (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.withdraw} onChange={(e) => setPassbookEditForm((f) => ({ ...f, withdraw: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">নতুন ঋণ (৳)</label>
-                    <input type="number" min={0} step="1" value={passbookEditForm.loanOut} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanOut: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">নতুন ঋণ (৳)</label>
+                    <input type="number" min={0} step="1" value={passbookEditForm.loanOut} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanOut: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">ঋণ আদায় (৳)</label>
-                    <input type="number" min={0} step="1" value={passbookEditForm.loanIn} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanIn: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">ঋণ আদায় (৳)</label>
+                    <input type="number" min={0} step="1" value={passbookEditForm.loanIn} onChange={(e) => setPassbookEditForm((f) => ({ ...f, loanIn: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">সার্ভিস চার্জ (৳)</label>
-                    <input type="number" min={0} step="0.5" value={passbookEditForm.charge} onChange={(e) => setPassbookEditForm((f) => ({ ...f, charge: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">সার্ভিস চার্জ (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.charge} onChange={(e) => setPassbookEditForm((f) => ({ ...f, charge: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#35483d] mb-1">জরিমানা (৳)</label>
-                    <input type="number" min={0} step="0.5" value={passbookEditForm.fine} onChange={(e) => setPassbookEditForm((f) => ({ ...f, fine: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn" />
+                    <label className="block text-xs font-semibold text-[#334155] mb-1">জরিমানা (৳)</label>
+                    <input type="number" min={0} step="0.5" value={passbookEditForm.fine} onChange={(e) => setPassbookEditForm((f) => ({ ...f, fine: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn" />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">মন্তব্য / নোট</label>
-                  <input type="text" maxLength={240} value={passbookEditForm.note} onChange={(e) => setPassbookEditForm((f) => ({ ...f, note: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm" />
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">মন্তব্য / নোট</label>
+                  <input type="text" maxLength={240} value={passbookEditForm.note} onChange={(e) => setPassbookEditForm((f) => ({ ...f, note: e.target.value }))} className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm" />
                 </div>
               </div>
-              <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
-                <button type="button" onClick={() => setPassbookEditIso(null)} className="px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold">
+              <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec]">
+                <button type="button" onClick={() => setPassbookEditIso(null)} className="px-3.5 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold">
                   বাতিল
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]">
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]">
                   সংরক্ষণ করুন
                 </button>
               </div>
@@ -1349,12 +1349,12 @@ export function MembersView({
               if (e.target === e.currentTarget) setPendingShareDelete(null);
             }}
           >
-            <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-5 space-y-4 shadow-xl">
+            <div className="w-full max-w-md bg-white border border-[#dde3ec] rounded-2xl p-5 space-y-4 shadow-xl">
               <div className="space-y-1.5">
-                <h3 className="text-base font-bold text-[#912018]">
+                <h3 className="text-base font-bold text-[#991b1b]">
                   ভুল শেয়ার পরিবর্তন ও সমন্বয় জমা পাওয়া গেছে
                 </h3>
-                <p className="text-sm text-[#35483d] leading-relaxed">
+                <p className="text-sm text-[#334155] leading-relaxed">
                   <strong>{pendingShareDelete.member.name}</strong>-এর{' '}
                   <strong>{formatIsoToBnDate(pendingShareDelete.target.effectiveFrom)}</strong> তারিখের{' '}
                   <strong>{toBnDigits(pendingShareDelete.target.shares)}টি শেয়ার</strong> রেকর্ডটি মুছলে ওই দিনের জমা এন্ট্রিও ({formatBnMoney(pendingShareDelete.entrySavings)}) মিলছে না।
@@ -1373,7 +1373,7 @@ export function MembersView({
                       pendingShareDelete.revertedEntry
                     )
                   }
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#b42318] hover:bg-[#912018] text-white text-xs sm:text-sm font-semibold transition-colors"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#b91c1c] hover:bg-[#991b1b] text-white text-xs sm:text-sm font-semibold transition-colors"
                 >
                   শেয়ার মুছুন + জমা {formatBnMoney(pendingShareDelete.revertedDue)}-এ ফেরত নিন
                 </button>
@@ -1386,14 +1386,14 @@ export function MembersView({
                       null
                     )
                   }
-                  className="w-full py-2.5 px-4 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] text-[#14211a] text-xs sm:text-sm font-semibold transition-colors"
+                  className="w-full py-2.5 px-4 rounded-xl border border-[#cbd5e1] bg-white hover:bg-[#f4f6f9] text-[#111e2e] text-xs sm:text-sm font-semibold transition-colors"
                 >
                   শুধু শেয়ার রেকর্ড মুছুন (জমা ঠিক রাখুন)
                 </button>
                 <button
                   type="button"
                   onClick={() => setPendingShareDelete(null)}
-                  className="w-full py-2 px-4 rounded-xl text-xs font-semibold text-[#54665c] hover:bg-[#f4f7f5]"
+                  className="w-full py-2 px-4 rounded-xl text-xs font-semibold text-[#586a7e] hover:bg-[#f4f6f9]"
                 >
                   বাতিল
                 </button>
@@ -1409,8 +1409,8 @@ export function MembersView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-[#14211a]">সদস্য ও পাসবই</h2>
-          <p className="text-sm text-[#4a5d52] mt-0.5">
+          <h2 className="text-2xl font-bold text-[#111e2e]">সদস্য ও পাসবই</h2>
+          <p className="text-sm text-[#4e6075] mt-0.5">
             সদস্য তালিকা, পাসবই এবং শেয়ার পরিবর্তন এক জায়গা থেকেই সহজে পরিচালনা করুন।
           </p>
         </div>
@@ -1419,23 +1419,23 @@ export function MembersView({
           <button
             type="button"
             onClick={() => setShowBulkShareModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0f766e] bg-[#eefaf8] text-xs font-semibold text-[#0f2744] hover:bg-[#d9f3ee] whitespace-nowrap"
           >
-            <Layers className="w-4 h-4 text-[#0e5a36]" />
+            <Layers className="w-4 h-4 text-[#0f766e]" />
             <span>একসাথে শেয়ার পরিবর্তন</span>
           </button>
           <button
             type="button"
             onClick={() => setShowBulkModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#eef3ef] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#111e2e] hover:bg-[#edf1f6] whitespace-nowrap"
           >
-            <Upload className="w-4 h-4 text-[#0e5a36]" />
+            <Upload className="w-4 h-4 text-[#0f766e]" />
             <span>একসাথে তালিকা যোগ</span>
           </button>
           <button
             type="button"
             onClick={openAdd}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4" />
             <span>নতুন সদস্য যোগ</span>
@@ -1444,22 +1444,22 @@ export function MembersView({
       </div>
 
       {/* Search & Filter */}
-      <section className="bg-white border border-[#dde5df] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="bg-white border border-[#dde3ec] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#64756a] absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="নাম, কোড, মোবাইল বা ইমেইল দিয়ে খুঁজুন..."
-            className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#c8d4cc] text-sm"
+            className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#cbd5e1] text-sm"
           />
           {query && (
             <button
               type="button"
               aria-label="অনুসন্ধান মুছুন"
               onClick={() => setQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64756a] hover:text-[#14211a]"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64748b] hover:text-[#111e2e]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1480,8 +1480,8 @@ export function MembersView({
               onClick={() => setFilter(f.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums-bn ${
                 filter === f.id
-                  ? 'bg-[#0e5a36] text-white'
-                  : 'bg-[#f4f7f5] text-[#35483d] hover:bg-[#e5ede7]'
+                  ? 'bg-[#0f766e] text-white'
+                  : 'bg-[#f4f6f9] text-[#334155] hover:bg-[#e2e8f0]'
               }`}
             >
               {f.label}
@@ -1491,13 +1491,13 @@ export function MembersView({
       </section>
 
       {/* Member Directory List */}
-      <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden">
+      <section className="bg-white border border-[#dde3ec] rounded-xl overflow-hidden">
         {filteredMembers.length === 0 ? (
-          <div className="py-12 text-center text-sm text-[#5d7065]">
+          <div className="py-12 text-center text-sm text-[#607387]">
             এই তালিকায় কোনো সদস্য নেই।
           </div>
         ) : (
-          <ul className="divide-y divide-[#ebf0ec]">
+          <ul className="divide-y divide-[#e8edf3]">
             {filteredMembers.map((member) => {
               const sortedHist = sortShareHistory(member.shareHistory || []);
               const activeRefIso = todayIso();
@@ -1512,35 +1512,35 @@ export function MembersView({
               return (
                 <li
                   key={member.id}
-                  className="cv-auto-row px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#f9fbfa]"
+                  className="cv-auto-row px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#f8fafc]"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-xs font-bold text-[#0e5a36] tabular-nums-bn">
+                      <span className="text-xs font-bold text-[#0f766e] tabular-nums-bn">
                         #{toBnDigits(member.code)}
                       </span>
-                      <span className={`text-[15px] font-bold ${member.inactive ? 'text-[#728279]' : 'text-[#14211a]'}`}>
+                      <span className={`text-[15px] font-bold ${member.inactive ? 'text-[#728279]' : 'text-[#111e2e]'}`}>
                         {member.name}
                       </span>
                       {pageNo && (
-                        <span className="text-xs text-[#64756a] tabular-nums-bn">
+                        <span className="text-xs text-[#64748b] tabular-nums-bn">
                           · পৃষ্ঠা {pageNo}
                         </span>
                       )}
                       {member.inactive && (
-                        <span className="text-xs font-medium text-[#9e2a20]">· নিষ্ক্রিয়</span>
+                        <span className="text-xs font-medium text-[#b91c1c]">· নিষ্ক্রিয়</span>
                       )}
                       {upcomingChange && (
-                        <span className="text-xs font-medium text-[#8a6706] tabular-nums-bn">
+                        <span className="text-xs font-medium text-[#92400e] tabular-nums-bn">
                           · {formatIsoToBnDate(upcomingChange.effectiveFrom)} থেকে {toBnDigits(upcomingChange.shares)} শেয়ার
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-[#54665c] tabular-nums-bn">
+                    <p className="text-xs text-[#586a7e] tabular-nums-bn">
                       পিতা/স্বামী: {member.guardian || '—'} · মোবাইল: {member.phone ? toBnDigits(member.phone) : '—'} · {toBnDigits(currentEffectiveShares)} শেয়ার · সঞ্চয় {formatBnMoney(ledgerSummary.totalSavings)} · ঋণ বাকি {formatBnMoney(ledgerSummary.loanBalance)}
                     </p>
                     {member.linkedEmail && (
-                      <p className="text-[11px] text-[#0e5a36]">গ্রাহক পাসবই ইমেইল: {member.linkedEmail}</p>
+                      <p className="text-[11px] text-[#0f766e]">গ্রাহক পাসবই ইমেইল: {member.linkedEmail}</p>
                     )}
                   </div>
 
@@ -1548,7 +1548,7 @@ export function MembersView({
                     <button
                       type="button"
                       onClick={() => setSelectedMemberId(member.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] whitespace-nowrap"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       <span>পাসবই ও শেয়ার</span>
@@ -1557,7 +1557,7 @@ export function MembersView({
                       type="button"
                       onClick={() => openEdit(member)}
                       aria-label={`${member.name} সম্পাদনা`}
-                      className="p-2 rounded-lg border border-[#c8d4cc] bg-white text-[#14211a] hover:bg-[#eef3ef]"
+                      className="p-2 rounded-lg border border-[#cbd5e1] bg-white text-[#111e2e] hover:bg-[#edf1f6]"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
@@ -1565,8 +1565,8 @@ export function MembersView({
                       type="button"
                       onClick={() => handleToggleInactive(member)}
                       aria-label={member.inactive ? `${member.name} সক্রিয় করুন` : `${member.name} নিষ্ক্রিয় করুন`}
-                      className={`p-2 rounded-lg border border-[#c8d4cc] bg-white ${
-                        member.inactive ? 'text-[#0e5a36] hover:bg-[#eef6f1]' : 'text-[#8a6706] hover:bg-[#fcf5e0]'
+                      className={`p-2 rounded-lg border border-[#cbd5e1] bg-white ${
+                        member.inactive ? 'text-[#0f766e] hover:bg-[#eef6f1]' : 'text-[#92400e] hover:bg-[#fef7e6]'
                       }`}
                     >
                       {member.inactive ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
@@ -1576,7 +1576,7 @@ export function MembersView({
                         type="button"
                         onClick={() => handleDeleteMember(member)}
                         aria-label={`${member.name} স্থায়ীভাবে মুছুন`}
-                        className="p-2 rounded-lg border border-[#e5c2be] bg-white text-[#b42318] hover:bg-[#fef3f2]"
+                        className="p-2 rounded-lg border border-[#e5c2be] bg-white text-[#b91c1c] hover:bg-[#fef3f2]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1614,16 +1614,16 @@ export function MembersView({
         >
           <form
             onSubmit={handleBulkPasteImport}
-            className="w-full max-w-lg bg-white border border-[#dde5df] rounded-xl overflow-hidden"
+            className="w-full max-w-lg bg-white border border-[#dde3ec] rounded-xl overflow-hidden"
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
-              <h3 className="text-lg font-bold text-[#14211a]">একসাথে একাধিক সদস্য যোগ</h3>
-              <button type="button" onClick={() => setShowBulkModal(false)} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f7f5]">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde3ec]">
+              <h3 className="text-lg font-bold text-[#111e2e]">একসাথে একাধিক সদস্য যোগ</h3>
+              <button type="button" onClick={() => setShowBulkModal(false)} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f6f9]">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 space-y-3">
-              <p className="text-xs text-[#4a5d52] leading-relaxed">
+              <p className="text-xs text-[#4e6075] leading-relaxed">
                 প্রতি লাইনে একজন করে কমা (,) দিয়ে লিখুন:<br />
                 <strong>নাম, পিতা/স্বামী, মোবাইল, শেয়ার</strong>
               </p>
@@ -1632,14 +1632,14 @@ export function MembersView({
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
                 placeholder={'মোঃ আলমগীর হোসেন, মোঃ ইউসুফ, 01711000001, 2\nমোছাঃ সালমা খাতুন, মোঃ রহিম, 01711000002, 3'}
-                className="w-full p-3 rounded-lg border border-[#c8d4cc] text-sm"
+                className="w-full p-3 rounded-lg border border-[#cbd5e1] text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
-              <button type="button" onClick={() => setShowBulkModal(false)} className="px-4 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold">
+            <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec]">
+              <button type="button" onClick={() => setShowBulkModal(false)} className="px-4 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold">
                 বাতিল
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]">
+              <button type="submit" className="px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]">
                 তালিকা যুক্ত করুন
               </button>
             </div>
@@ -1718,20 +1718,20 @@ function MemberFormModal({
     >
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-lg bg-white border border-[#dde5df] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
+        className="w-full max-w-lg bg-white border border-[#dde3ec] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
-          <h3 className="text-lg font-bold text-[#14211a]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde3ec]">
+          <h3 className="text-lg font-bold text-[#111e2e]">
             {editing ? 'সদস্যের তথ্য সম্পাদনা' : 'নতুন সদস্য যোগ করুন'}
           </h3>
-          <button type="button" onClick={onClose} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f7f5]">
+          <button type="button" onClick={onClose} aria-label="বন্ধ করুন" className="p-1 rounded hover:bg-[#f4f6f9]">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-5 space-y-3.5 overflow-y-auto">
           <div>
-            <label className="block text-xs font-semibold text-[#35483d] mb-1">সদস্যের পূর্ণ নাম *</label>
+            <label className="block text-xs font-semibold text-[#334155] mb-1">সদস্যের পূর্ণ নাম *</label>
             <input
               type="text"
               required
@@ -1739,52 +1739,52 @@ function MemberFormModal({
               value={form.name}
               onChange={(e) => onChange({ ...form, name: e.target.value })}
               placeholder="যেমন: মোঃ আব্দুর রহিম"
-              className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#35483d] mb-1">পিতা / স্বামীর নাম</label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">পিতা / স্বামীর নাম</label>
               <input
                 type="text"
                 maxLength={120}
                 value={form.guardian}
                 onChange={(e) => onChange({ ...form, guardian: e.target.value })}
-                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#35483d] mb-1">মোবাইল নম্বর</label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">মোবাইল নম্বর</label>
               <input
                 type="text"
                 maxLength={30}
                 value={form.phone}
                 onChange={(e) => onChange({ ...form, phone: e.target.value })}
                 placeholder="017XXXXXXXX"
-                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#35483d] mb-1">ঠিকানা</label>
+            <label className="block text-xs font-semibold text-[#334155] mb-1">ঠিকানা</label>
             <input
               type="text"
               maxLength={200}
               value={form.address}
               onChange={(e) => onChange({ ...form, address: e.target.value })}
-              className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#35483d] mb-1">যোগদানের শুক্রবার</label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">যোগদানের শুক্রবার</label>
               <select
                 value={form.joinedIso}
                 onChange={(e) => onChange({ ...form, joinedIso: e.target.value })}
-                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
+                className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] bg-white text-sm"
               >
                 {getVisibleFridayOptions(startIso, form.joinedIso, 52).map((f) => (
                   <option key={f.iso} value={f.iso}>
@@ -1795,7 +1795,7 @@ function MemberFormModal({
             </div>
             {!editing && (
               <div>
-                <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                <label className="block text-xs font-semibold text-[#334155] mb-1">
                   প্রাথমিক শেয়ার (সর্বোচ্চ {toBnDigits(maxShares)})
                 </label>
                 <input
@@ -1804,25 +1804,25 @@ function MemberFormModal({
                   max={maxShares}
                   value={form.shares}
                   onChange={(e) => onChange({ ...form, shares: e.target.value })}
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                 />
               </div>
             )}
             <div>
-              <label className="block text-xs font-semibold text-[#35483d] mb-1">খতিয়ান পৃষ্ঠা নং</label>
+              <label className="block text-xs font-semibold text-[#334155] mb-1">খতিয়ান পৃষ্ঠা নং</label>
               <input
                 type="text"
                 maxLength={40}
                 value={form.ledgerPage}
                 onChange={(e) => onChange({ ...form, ledgerPage: e.target.value })}
                 placeholder="যেমন: ১৮৪–১৮৫"
-                className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
               />
             </div>
           </div>
 
           {preJoiningPreview && (
-            <div className="bg-[#eef7f1] border border-[#b9d9c6] rounded-xl px-3.5 py-2.5 text-xs text-[#093d24] leading-relaxed tabular-nums-bn">
+            <div className="bg-[#eefaf8] border border-[#b9d9c6] rounded-xl px-3.5 py-2.5 text-xs text-[#0f2744] leading-relaxed tabular-nums-bn">
               <p className="font-bold">যোগদানের দিন জরিমানা ব্যতিত বকেয়া হিসাব:</p>
               <p className="mt-0.5">
                 আগের <strong>{toBnDigits(preJoiningPreview.weeksCount)} সপ্তাহে</strong> আদায়ের তালিকায় নাম থাকবে না। যোগদানের দিন পূর্বের বকেয়া <strong>{formatBnMoney(preJoiningPreview.arrearsSavings)}</strong> (জরিমানা ৳০) + ওই সপ্তাহের <strong>{formatBnMoney(preJoiningPreview.joinWeekDue)}</strong> = মোট <strong>{formatBnMoney(preJoiningPreview.totalFirstDay)}</strong>।
@@ -1831,7 +1831,7 @@ function MemberFormModal({
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-[#35483d] mb-1">
+            <label className="block text-xs font-semibold text-[#334155] mb-1">
               গ্রাহক পাসবই লগইন ইমেইল (ঐচ্ছিক গুগল ইমেইল)
             </label>
             <input
@@ -1840,19 +1840,19 @@ function MemberFormModal({
               value={form.linkedEmail}
               onChange={(e) => onChange({ ...form, linkedEmail: e.target.value })}
               placeholder="member@gmail.com"
-              className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+              className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
             />
-            <p className="text-[11px] text-[#5d7065] mt-1">
+            <p className="text-[11px] text-[#607387] mt-1">
               এই ইমেইল দিয়ে সদস্য গুগল সাইন-ইন করলে শুধু নিজের হিসাবটাই দেখতে পারবেন (সম্পাদনা করতে পারবেন না)।
             </p>
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
-          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold">
+        <div className="flex justify-end gap-2 px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec]">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold">
             বাতিল
           </button>
-          <button type="submit" className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]">
+          <button type="submit" className="px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]">
             {editing ? 'হালনাগাদ করুন' : 'সদস্য যোগ করুন'}
           </button>
         </div>

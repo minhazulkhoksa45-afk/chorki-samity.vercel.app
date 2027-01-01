@@ -43,5 +43,41 @@ export function createDemoState(): SamityState {
         createdAtMs: Date.now() - 3600000,
       },
     ],
+    notices: [
+      {
+        id: 'notice_demo_meeting',
+        title: 'আগামী শুক্রবার সকাল ১০টায় সাপ্তাহিক আদায় ও সাধারণ সভা',
+        body: 'সকল সম্মানিত সদস্যদের নিজ নিজ পাসবই সঙ্গে নিয়ে যথাসময়ে উপস্থিত থাকার জন্য অনুরোধ করা হচ্ছে। বকেয়া থাকলে সেদিনই পরিশোধ করা যাবে।',
+        category: 'meeting',
+        pinned: true,
+        dateIso: '2026-11-27',
+        authorName: 'সভাপতি',
+        createdAtMs: Date.now() - 7200000,
+        updatedAtMs: Date.now() - 7200000,
+      },
+      {
+        id: 'notice_demo_backup',
+        title: 'সাপ্তাহিক ক্যাশ ক্লোজিং ও ব্যাকআপ নিয়ম',
+        body: 'প্রতি শুক্রবার আদায় শেষে মোট নগদ টাকা মিলিয়ে ক্যাশ ক্লোজিং লক করুন এবং মাসে অন্তত একবার ব্যাকআপ কপি সংরক্ষণ করুন।',
+        category: 'rule',
+        pinned: false,
+        dateIso: '2026-11-20',
+        authorName: 'প্রধান অ্যাডমিন',
+        createdAtMs: Date.now() - 86400000,
+        updatedAtMs: Date.now() - 86400000,
+      },
+    ],
+    weekClosings: {
+      '2026-11-20': {
+        iso: '2026-11-20',
+        expectedCash: 1500,
+        countedCash: 1500,
+        diff: 0,
+        note: 'প্রথম শুক্রবারের ক্যাশ মিলিয়ে লক করা হয়েছে।',
+        locked: true,
+        closedBy: 'সভাপতি',
+        closedAtMs: Date.now() - 80000000,
+      },
+    },
   };
 }

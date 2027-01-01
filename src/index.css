@@ -3,21 +3,21 @@
 @theme {
   --font-display: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
   --font-sans: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
-  --color-emerald-brand: #0e5a36;
-  --color-emerald-deep: #093d24;
-  --color-gold-brand: #a17a0a;
-  --color-gold-soft: #fcf5e0;
-  --color-canvas: #f4f7f5;
+  --color-emerald-brand: #0f766e;
+  --color-emerald-deep: #0f2744;
+  --color-gold-brand: #b45309;
+  --color-gold-soft: #fef7e6;
+  --color-canvas: #f4f6f9;
   --color-surface: #ffffff;
-  --color-line: #dde5df;
+  --color-line: #dde3ec;
 }
 
 @layer base {
   html,
   body {
     font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
-    background-color: #f4f7f5;
-    color: #14211a;
+    background-color: #f4f6f9;
+    color: #111e2e;
     -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
@@ -36,7 +36,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid #0e5a36;
+    outline: 2px solid #0f766e;
     outline-offset: 2px;
   }
 }

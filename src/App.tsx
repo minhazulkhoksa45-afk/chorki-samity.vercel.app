@@ -13,9 +13,11 @@ import {
   CashEntryRecord,
   DEFAULT_CONFIG,
   MemberRecord,
+  NoticeRecord,
   OfficerRecord,
   SamityConfig,
   SamityState,
+  WeekClosingRecord,
   WeeklyEntryRecord,
 } from './domain/types';
 import {
@@ -36,21 +38,25 @@ import {
   createLocalId,
   deleteCashEntryDoc,
   deleteMemberDoc,
+  deleteNoticeDoc,
   deleteOfficerDoc,
   deleteWeeklyEntryDoc,
   importBackupToFirestore,
   importOfficialMembersToFirestore,
   loadMemberPortalData,
   loadMemberPortalDataFromCache,
+  loadNoticesForMember,
   loadStaffSamityState,
   loadStaffSamityStateFromCache,
   ResolvedUserAccess,
   resolveUserAccess,
   saveConfigDoc,
+  saveWeekClosingDoc,
   saveWeeklyEntryDoc,
   submitAccessRequest,
   upsertCashEntryDoc,
   upsertMemberDoc,
+  upsertNoticeDoc,
   upsertOfficerDoc,
 } from './firebase/repository';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -64,6 +70,7 @@ const AppShell = lazy(() => import('./components/AppShell').then((m) => ({ defau
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
 const CollectionView = lazy(() => import('./components/CollectionView').then((m) => ({ default: m.CollectionView })));
 const MembersView = lazy(() => import('./components/MembersView').then((m) => ({ default: m.MembersView })));
+const LoansDividendView = lazy(() => import('./components/LoansDividendView').then((m) => ({ default: m.LoansDividendView })));
 const KhotiyanView = lazy(() => import('./components/KhotiyanView').then((m) => ({ default: m.KhotiyanView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
 const MemberPortalView = lazy(() => import('./components/MemberPortalView').then((m) => ({ default: m.MemberPortalView })));
@@ -71,7 +78,8 @@ const MemberPortalView = lazy(() => import('./components/MemberPortalView').then
 const OFFICIAL_START_ISO = '2026-11-20';
 const DEMO_STORAGE_KEY = 'chorki_demo_state_v2';
 const UI_PREFS_KEY = 'chorki_ui_prefs_v1';
-const VALID_NAV_TABS: NavTab[] = ['dashboard', 'collection', 'members', 'khotiyan', 'settings'];
+const LAST_BACKUP_KEY = 'chorki_last_backup_at_ms';
+const VALID_NAV_TABS: NavTab[] = ['dashboard', 'collection', 'members', 'finance', 'khotiyan', 'settings'];
 
 function loadUiPrefs(): { activeTab: NavTab; selectedFridayIso: string } {
   try {
@@ -118,11 +126,13 @@ const EMPTY_SAMITY_STATE: SamityState = {
   entriesByMember: {},
   cashEntries: [],
   auditLogs: [],
+  notices: [],
+  weekClosings: {},
 };
 
 function ViewFallback() {
   return (
-    <div className="py-16 text-center text-sm font-medium text-[#54665c]">
+    <div className="py-16 text-center text-sm font-medium text-[#4e6075]">
       লোড হচ্ছে...
     </div>
   );
@@ -214,7 +224,31 @@ function ChorkiApp() {
     config: SamityConfig;
     member: MemberRecord;
     entries: Record<string, WeeklyEntryRecord>;
+    notices?: NoticeRecord[];
   } | null>(null);
+
+  const [lastBackupAtMs, setLastBackupAtMs] = useState<number | null>(() => {
+    try {
+      const saved = localStorage.getItem(LAST_BACKUP_KEY);
+      if (saved) {
+        const n = Number(saved);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return null;
+  });
+
+  const handleBackupCompleted = useCallback(() => {
+    const now = Date.now();
+    setLastBackupAtMs(now);
+    try {
+      localStorage.setItem(LAST_BACKUP_KEY, String(now));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
 
   const initialPrefs = React.useMemo(() => loadUiPrefs(), []);
   const [activeTab, setActiveTab] = useState<NavTab>(initialPrefs.activeTab);
@@ -330,8 +364,11 @@ function ChorkiApp() {
             setAuthReady(true);
             setAuthBusy(false);
           }
-          const pData = await loadMemberPortalData(resolved.memberId);
-          setPortalData(pData);
+          const [pData, pNotices] = await Promise.all([
+            loadMemberPortalData(resolved.memberId),
+            loadNoticesForMember(),
+          ]);
+          setPortalData({ ...pData, notices: pNotices });
           setDataLoaded(true);
           setLoadError(null);
         } else {
@@ -465,8 +502,11 @@ function ChorkiApp() {
         setSelectedFridayIso(latestFridayIso(loaded.config.startIso > latestFridayIso() ? loaded.config.startIso : undefined));
       } else if (resolved.role === 'member' && resolved.memberId) {
         setIsDemoMode(false);
-        const pData = await loadMemberPortalData(resolved.memberId);
-        setPortalData(pData);
+        const [pData, pNotices] = await Promise.all([
+          loadMemberPortalData(resolved.memberId),
+          loadNoticesForMember(),
+        ]);
+        setPortalData({ ...pData, notices: pNotices });
         setDataLoaded(true);
         setLoadError(null);
       } else {
@@ -843,6 +883,68 @@ function ChorkiApp() {
     return true;
   };
 
+  const handleSaveNotice = async (notice: NoticeRecord, isUpdate: boolean): Promise<void> => {
+    if (!isDemoMode) {
+      try {
+        await upsertNoticeDoc(notice, isUpdate);
+      } catch (err) {
+        notify(parseFriendlyError(err), 'err');
+        return;
+      }
+    }
+    setSamityState((prev) => {
+      const next = [notice, ...(prev.notices || []).filter((n) => n.id !== notice.id)].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.dateIso !== b.dateIso) return b.dateIso.localeCompare(a.dateIso);
+        return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+      });
+      return { ...prev, notices: next };
+    });
+    logAuditInBackground(isUpdate ? 'নোটিশ সম্পাদনা' : 'নতুন নোটিশ প্রকাশ', notice.title);
+    notify(isUpdate ? 'নোটিশ হালনাগাদ হয়েছে।' : 'নতুন নোটিশ প্রকাশিত হয়েছে।');
+  };
+
+  const handleDeleteNotice = async (id: string): Promise<void> => {
+    if (!isDemoMode) {
+      try {
+        await deleteNoticeDoc(id);
+      } catch (err) {
+        notify(parseFriendlyError(err), 'err');
+        return;
+      }
+    }
+    setSamityState((prev) => ({
+      ...prev,
+      notices: (prev.notices || []).filter((n) => n.id !== id),
+    }));
+    logAuditInBackground('নোটিশ মুছা হয়েছে', id);
+    notify('নোটিশ মুছে ফেলা হয়েছে।');
+  };
+
+  const handleSaveWeekClosing = async (closing: WeekClosingRecord, isUpdate: boolean): Promise<void> => {
+    const existsInState = !!(samityState.weekClosings && samityState.weekClosings[closing.iso]);
+    if (!isDemoMode) {
+      try {
+        await saveWeekClosingDoc(closing, isUpdate || existsInState);
+      } catch (err) {
+        notify(parseFriendlyError(err), 'err');
+        return;
+      }
+    }
+    setSamityState((prev) => ({
+      ...prev,
+      weekClosings: {
+        ...(prev.weekClosings || {}),
+        [closing.iso]: { ...closing },
+      },
+    }));
+    logAuditInBackground(
+      closing.locked ? 'সপ্তাহ ক্যাশ ক্লোজিং লক' : 'সপ্তাহ আনলক',
+      `${closing.iso} — হিসাব ৳${toBnDigits(closing.expectedCash)}, গোনা ৳${toBnDigits(closing.countedCash)}`
+    );
+    notify(closing.locked ? 'এই শুক্রবারের ক্যাশ ক্লোজিং সফলভাবে লক করা হয়েছে।' : 'এই শুক্রবারের হিসাব আনলক করা হয়েছে।');
+  };
+
   const handleImportBackup = async (parsed: ReturnType<typeof parseLegacyBackupJson>): Promise<boolean> => {
     if (!isDemoMode) {
       try {
@@ -919,7 +1021,7 @@ function ChorkiApp() {
 
   if (!authReady && !isDemoMode) {
     return (
-      <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4">
         <div className="text-center space-y-2">
           <img
             src="/chorki-logo.png"
@@ -927,9 +1029,9 @@ function ChorkiApp() {
             width={48}
             height={48}
             decoding="async"
-            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde5df] p-0.5"
+            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde3ec] p-0.5"
           />
-          <p className="text-sm font-semibold text-[#0e5a36]">লোড হচ্ছে...</p>
+          <p className="text-sm font-semibold text-[#0f766e]">লোড হচ্ছে...</p>
         </div>
       </div>
     );
@@ -939,23 +1041,23 @@ function ChorkiApp() {
   if (!isDemoMode && access?.role === 'member') {
     if (loadError && !portalData) {
       return (
-        <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-5">
-          <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-6 text-center space-y-4">
-            <h2 className="text-lg font-bold text-[#912018]">পাসবই লোড করা যায়নি</h2>
-            <p className="text-sm text-[#4a5d52] leading-relaxed">{loadError}</p>
+        <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-5">
+          <div className="w-full max-w-md bg-white border border-[#dde3ec] rounded-2xl p-6 text-center space-y-4">
+            <h2 className="text-lg font-bold text-[#991b1b]">পাসবই লোড করা যায়নি</h2>
+            <p className="text-sm text-[#4e6075] leading-relaxed">{loadError}</p>
             <div className="flex gap-2.5 justify-center">
               <button
                 type="button"
                 disabled={authBusy}
                 onClick={handleRefreshAccess}
-                className="px-4 py-2.5 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] disabled:opacity-60"
+                className="px-4 py-2.5 rounded-xl bg-[#0f766e] text-white text-sm font-semibold hover:bg-[#0f2744] disabled:opacity-60"
               >
                 {authBusy ? 'চেষ্টা হচ্ছে...' : 'পুনরায় চেষ্টা করুন'}
               </button>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="px-4 py-2.5 rounded-xl border border-[#c8d4cc] bg-white text-sm font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+                className="px-4 py-2.5 rounded-xl border border-[#cbd5e1] bg-white text-sm font-semibold text-[#111e2e] hover:bg-[#f4f6f9]"
               >
                 বের হন
               </button>
@@ -968,8 +1070,8 @@ function ChorkiApp() {
 
     if (!portalData) {
       return (
-        <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-4">
-          <p className="text-sm font-semibold text-[#0e5a36]">আপনার পাসবই লোড হচ্ছে...</p>
+        <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4">
+          <p className="text-sm font-semibold text-[#0f766e]">আপনার পাসবই লোড হচ্ছে...</p>
           <ToastBanner toast={toast} onDismiss={dismissToast} />
         </div>
       );
@@ -982,6 +1084,7 @@ function ChorkiApp() {
             config={portalData.config}
             member={portalData.member}
             entries={portalData.entries}
+            notices={portalData.notices || []}
             onExit={handleSignOut}
           />
         </Suspense>
@@ -1000,6 +1103,7 @@ function ChorkiApp() {
             config={samityState.config}
             member={sampleMember}
             entries={samityState.entriesByMember[memberDocId(sampleMember.id)] || {}}
+            notices={samityState.notices || []}
             isDemoPreview
             onExit={() => setDemoMemberPreview(false)}
           />
@@ -1035,21 +1139,21 @@ function ChorkiApp() {
   // CRITICAL: Never open an empty staff shell if cloud loading failed (prevents destructive re-import!)
   if (!isDemoMode && (loadError || !dataLoaded)) {
     return (
-      <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-5">
-        <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-6 text-center space-y-4">
+      <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-5">
+        <div className="w-full max-w-md bg-white border border-[#dde3ec] rounded-2xl p-6 text-center space-y-4">
           <img
             src="/chorki-logo.png"
             alt="চরকী সঞ্চয় সমিতি"
             width={48}
             height={48}
             decoding="async"
-            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde5df] p-0.5"
+            className="w-12 h-12 rounded-full mx-auto bg-white border border-[#dde3ec] p-0.5"
           />
           {loadError ? (
             <>
-              <h2 className="text-lg font-bold text-[#912018]">ডাটাবেজ থেকে তথ্য লোড করা যায়নি</h2>
-              <p className="text-sm text-[#4a5d52] leading-relaxed">{loadError}</p>
-              <p className="text-xs text-[#64756a]">
+              <h2 className="text-lg font-bold text-[#991b1b]">ডাটাবেজ থেকে তথ্য লোড করা যায়নি</h2>
+              <p className="text-sm text-[#4e6075] leading-relaxed">{loadError}</p>
+              <p className="text-xs text-[#64748b]">
                 আপনার আসল হিসাব নিরাপদ রাখতে ফাঁকা অ্যাপ খোলা হয়নি। ইন্টারনেট সংযোগ দেখে পুনরায় চেষ্টা করুন।
               </p>
               <div className="flex gap-2.5 justify-center pt-1">
@@ -1057,21 +1161,21 @@ function ChorkiApp() {
                   type="button"
                   disabled={authBusy}
                   onClick={handleRefreshAccess}
-                  className="px-4 py-2.5 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] disabled:opacity-60"
+                  className="px-4 py-2.5 rounded-xl bg-[#0f766e] text-white text-sm font-semibold hover:bg-[#0f2744] disabled:opacity-60"
                 >
                   {authBusy ? 'চেষ্টা হচ্ছে...' : 'পুনরায় চেষ্টা করুন'}
                 </button>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="px-4 py-2.5 rounded-xl border border-[#c8d4cc] bg-white text-sm font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+                  className="px-4 py-2.5 rounded-xl border border-[#cbd5e1] bg-white text-sm font-semibold text-[#111e2e] hover:bg-[#f4f6f9]"
                 >
                   বের হন
                 </button>
               </div>
             </>
           ) : (
-            <p className="text-sm font-semibold text-[#0e5a36]">সমিতির তথ্য লোড হচ্ছে...</p>
+            <p className="text-sm font-semibold text-[#0f766e]">সমিতির তথ্য লোড হচ্ছে...</p>
           )}
         </div>
         <ToastBanner toast={toast} onDismiss={dismissToast} />
@@ -1098,6 +1202,7 @@ function ChorkiApp() {
               <DashboardView
                 state={samityState}
                 selectedFridayIso={selectedFridayIso}
+                lastBackupAtMs={lastBackupAtMs}
                 onSelectFriday={setSelectedFridayIso}
                 onNavigate={setActiveTab}
                 onQuickAddMember={() => {
@@ -1115,10 +1220,12 @@ function ChorkiApp() {
                 selectedFridayIso={selectedFridayIso}
                 onSelectFriday={setSelectedFridayIso}
                 collectorName={collectorName}
+                isAdmin={effectiveIsAdmin}
                 onSaveEntry={handleSaveEntry}
                 onDeleteEntry={handleDeleteEntry}
                 onBatchSaveEntries={handleBatchSaveEntries}
                 onBatchSaveShareChanges={handleBatchSaveShareChanges}
+                onSaveWeekClosing={handleSaveWeekClosing}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}
               />
@@ -1143,6 +1250,23 @@ function ChorkiApp() {
               />
             )}
 
+            {activeTab === 'finance' && (
+              <LoansDividendView
+                state={samityState}
+                selectedFridayIso={selectedFridayIso}
+                onOpenMemberPassbook={(memberId) => {
+                  try {
+                    localStorage.setItem('chorki_selected_member_v1', String(memberId));
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  setActiveTab('members');
+                }}
+                onOpenKhotiyan={() => setActiveTab('khotiyan')}
+                onNotify={notify}
+              />
+            )}
+
             {activeTab === 'khotiyan' && (
               <KhotiyanView
                 state={samityState}
@@ -1163,7 +1287,10 @@ function ChorkiApp() {
                 onDeleteOfficer={handleDeleteOfficer}
                 onSaveCashEntry={handleSaveCashEntry}
                 onDeleteCashEntry={handleDeleteCashEntry}
+                onSaveNotice={handleSaveNotice}
+                onDeleteNotice={handleDeleteNotice}
                 onImportBackup={handleImportBackup}
+                onBackupCompleted={handleBackupCompleted}
                 onLoadOfficialMembers={handleLoadOfficialMembers}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}

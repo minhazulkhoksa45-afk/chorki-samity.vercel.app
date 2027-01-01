@@ -29,7 +29,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: { variant?: InstallVar
         ? 'p-2 rounded-lg bg-[#166d43] text-white hover:bg-[#1a7f4e]'
         : variant === 'portal'
           ? 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#166d43] hover:bg-[#1a7f4e] text-white text-xs font-semibold transition-colors whitespace-nowrap border border-white/15'
-          : 'w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[#0e5a36]/30 bg-[#eef7f1] hover:bg-[#dfeee5] text-[#093d24] text-xs font-semibold transition-colors whitespace-nowrap';
+          : 'w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[#0f766e]/30 bg-[#eefaf8] hover:bg-[#d9f3ee] text-[#0f2744] text-xs font-semibold transition-colors whitespace-nowrap';
 
   return (
     <>
@@ -51,19 +51,19 @@ export function PWAInstallButton({ variant = 'sidebar' }: { variant?: InstallVar
           aria-modal="true"
           aria-label="আইফোনে অ্যাপ ইনস্টল করার নিয়ম"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl text-[#14211a] space-y-3">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl text-[#111e2e] space-y-3">
             <div className="flex items-start justify-between gap-2">
-              <h3 className="text-base font-bold text-[#093d24]">আইফোনে অ্যাপ হিসেবে রাখুন</h3>
+              <h3 className="text-base font-bold text-[#0f2744]">আইফোনে অ্যাপ হিসেবে রাখুন</h3>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
                 aria-label="বন্ধ করুন"
-                className="p-1 rounded-lg text-[#54665c] hover:bg-[#f4f7f5]"
+                className="p-1 rounded-lg text-[#586a7e] hover:bg-[#f4f6f9]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <ol className="text-sm text-[#35483d] space-y-2 list-decimal list-inside leading-relaxed">
+            <ol className="text-sm text-[#334155] space-y-2 list-decimal list-inside leading-relaxed">
               <li>Safari ব্রাউজারের নিচে <strong>Share</strong> আইকনে চাপুন।</li>
               <li>নিচে স্ক্রল করে <strong>Add to Home Screen</strong> সিলেক্ট করুন।</li>
               <li>উপরে <strong>Add</strong> চাপলেই হোম স্ক্রিনে অ্যাপ আইকন চলে আসবে।</li>
@@ -71,7 +71,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: { variant?: InstallVar
             <button
               type="button"
               onClick={() => setShowIOSGuide(false)}
-              className="w-full h-10 rounded-xl bg-[#0e5a36] hover:bg-[#093d24] text-white text-sm font-semibold transition-colors"
+              className="w-full h-10 rounded-xl bg-[#0f766e] hover:bg-[#0f2744] text-white text-sm font-semibold transition-colors"
             >
               বুঝেছি
             </button>

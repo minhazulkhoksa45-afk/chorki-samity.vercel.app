@@ -337,12 +337,12 @@ export function BulkShareManagerModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="w-full max-w-4xl bg-white border border-[#dde5df] rounded-2xl overflow-hidden max-h-[92vh] flex flex-col shadow-xl">
+      <div className="w-full max-w-4xl bg-white border border-[#dde3ec] rounded-2xl overflow-hidden max-h-[92vh] flex flex-col shadow-xl">
         {/* Clean Header */}
-        <div className="px-5 py-4 bg-[#093d24] text-white flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 bg-[#0f2744] text-white flex items-center justify-between gap-3 shrink-0">
           <div>
             <h3 className="text-lg font-bold">শেয়ার বাড়ানো / কমানো</h3>
-            <p className="text-xs text-[#cfe0d6] mt-0.5">
+            <p className="text-xs text-[#bfd1e5] mt-0.5">
               একই পর্দায় এক বা একাধিক সদস্যের শেয়ার বদলে <strong>সংরক্ষণ করুন</strong> চাপুন।
             </p>
           </div>
@@ -358,10 +358,10 @@ export function BulkShareManagerModal({
         </div>
 
         {/* Minimal 2-control bar */}
-        <div className="px-4 sm:px-5 py-3.5 bg-[#f4f7f5] border-b border-[#dde5df] space-y-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 bg-[#f4f6f9] border-b border-[#dde3ec] space-y-3 shrink-0">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold text-[#35483d] mb-1">
+              <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                 কোন শুক্রবার থেকে বদলাবে?
               </label>
               <select
@@ -370,7 +370,7 @@ export function BulkShareManagerModal({
                   setEffectiveIso(e.target.value);
                   setDrafts({});
                 }}
-                className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm font-medium"
+                className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white text-sm font-medium"
               >
                 {fridayOptions.map((f) => (
                   <option key={f.iso} value={f.iso}>
@@ -381,7 +381,7 @@ export function BulkShareManagerModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-[#35483d] mb-1">
+              <label className="block text-[11px] font-semibold text-[#334155] mb-1">
                 হিসাব কীভাবে হবে?
               </label>
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#e6ede8]">
@@ -390,8 +390,8 @@ export function BulkShareManagerModal({
                   onClick={() => setRule('with_arrears')}
                   className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
                     rule === 'with_arrears'
-                      ? 'bg-white text-[#093d24] shadow-sm'
-                      : 'text-[#4a5d52] hover:text-[#14211a]'
+                      ? 'bg-white text-[#0f2744] shadow-sm'
+                      : 'text-[#4e6075] hover:text-[#111e2e]'
                   }`}
                 >
                   বকেয়া সহ সমন্বয়
@@ -401,8 +401,8 @@ export function BulkShareManagerModal({
                   onClick={() => setRule('forward_only')}
                   className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
                     rule === 'forward_only'
-                      ? 'bg-white text-[#093d24] shadow-sm'
-                      : 'text-[#4a5d52] hover:text-[#14211a]'
+                      ? 'bg-white text-[#0f2744] shadow-sm'
+                      : 'text-[#4e6075] hover:text-[#111e2e]'
                   }`}
                 >
                   শুধু আজ থেকে
@@ -413,20 +413,20 @@ export function BulkShareManagerModal({
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-[#64756a] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="নাম বা নম্বর দিয়ে খুঁজুন..."
-                className="w-full h-9 pl-9 pr-8 rounded-xl border border-[#c8d4cc] bg-white text-sm"
+                className="w-full h-9 pl-9 pr-8 rounded-xl border border-[#cbd5e1] bg-white text-sm"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="মুছুন"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64756a]"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748b]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -438,8 +438,8 @@ export function BulkShareManagerModal({
               onClick={() => setOnlyChanged((v) => !v)}
               className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
                 onlyChanged
-                  ? 'bg-[#0e5a36] text-white border-[#0e5a36]'
-                  : 'bg-white text-[#35483d] border-[#c8d4cc] hover:bg-[#eef3ef]'
+                  ? 'bg-[#0f766e] text-white border-[#0f766e]'
+                  : 'bg-white text-[#334155] border-[#cbd5e1] hover:bg-[#edf1f6]'
               }`}
             >
               পরিবর্তিত ({toBnDigits(changedRows.length)})
@@ -449,7 +449,7 @@ export function BulkShareManagerModal({
               <button
                 type="button"
                 onClick={() => setDrafts({})}
-                className="h-9 inline-flex items-center gap-1 px-3 rounded-xl border border-[#e7c5c2] bg-white text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2]"
+                className="h-9 inline-flex items-center gap-1 px-3 rounded-xl border border-[#e7c5c2] bg-white text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2]"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>সব রিসেট</span>
@@ -459,7 +459,7 @@ export function BulkShareManagerModal({
         </div>
 
         {/* Clean Spacious Member Rows */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[#ebf0ec]">
+        <div className="flex-1 overflow-y-auto divide-y divide-[#e8edf3]">
           {visibleRows.map((row) => {
             const { member } = row;
             const pageNo = getMemberLedgerPage(member);
@@ -469,26 +469,26 @@ export function BulkShareManagerModal({
                 className={`px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   row.changed
                     ? row.delta > 0
-                      ? 'bg-[#eef7f1]'
-                      : 'bg-[#fcf5e0]'
-                    : 'hover:bg-[#f9fbfa]'
+                      ? 'bg-[#eefaf8]'
+                      : 'bg-[#fef7e6]'
+                    : 'hover:bg-[#f8fafc]'
                 }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-xs font-bold text-[#0e5a36] tabular-nums-bn">
+                    <span className="text-xs font-bold text-[#0f766e] tabular-nums-bn">
                       #{toBnDigits(member.code)}
                     </span>
-                    <span className="text-[15px] font-bold text-[#14211a]">{member.name}</span>
+                    <span className="text-[15px] font-bold text-[#111e2e]">{member.name}</span>
                     {pageNo && (
-                      <span className="text-[11px] text-[#64756a] tabular-nums-bn">
+                      <span className="text-[11px] text-[#64748b] tabular-nums-bn">
                         · পৃ. {pageNo}
                       </span>
                     )}
                   </div>
 
                   {row.changed && row.calc ? (
-                    <p className="text-xs text-[#0e5a36] font-medium mt-0.5 tabular-nums-bn">
+                    <p className="text-xs text-[#0f766e] font-medium mt-0.5 tabular-nums-bn">
                       আগের জমা {formatBnMoney(row.calc.alreadyPaidPastSavings)} · আজকের প্রাপ্য{' '}
                       <strong>{formatBnMoney(row.autoDue)}</strong>
                       {row.calc.unpaidPastWeeksCount > 0 && (
@@ -499,15 +499,15 @@ export function BulkShareManagerModal({
                       )}
                     </p>
                   ) : row.changed ? (
-                    <p className="text-xs text-[#4a5d52] mt-0.5 tabular-nums-bn">
+                    <p className="text-xs text-[#4e6075] mt-0.5 tabular-nums-bn">
                       নতুন সাপ্তাহিক জমা হবে {formatBnMoney(row.nextShares * sharePrice)}/সপ্তাহ
                     </p>
                   ) : row.isRealChangeOnDate && row.existingOnDate ? (
-                    <p className="text-xs text-[#0e5a36] mt-0.5 tabular-nums-bn">
+                    <p className="text-xs text-[#0f766e] mt-0.5 tabular-nums-bn">
                       এই তারিখে বদলানো আছে ({toBnDigits(row.baseShares)}→{toBnDigits(row.existingOnDate.shares)}টি)
                     </p>
                   ) : (
-                    <p className="text-xs text-[#5d7065] mt-0.5 tabular-nums-bn">
+                    <p className="text-xs text-[#607387] mt-0.5 tabular-nums-bn">
                       এখন {toBnDigits(row.currentShares)}টি শেয়ার · {formatBnMoney(row.currentShares * sharePrice)}/সপ্তাহ
                     </p>
                   )}
@@ -520,7 +520,7 @@ export function BulkShareManagerModal({
                       type="button"
                       aria-label={`${member.name} শেয়ার কমান`}
                       onClick={() => updateRowShares(member.id, row.currentShares, row.nextShares - 1)}
-                      className="w-8 h-8 rounded-lg border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] inline-flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg border border-[#cbd5e1] bg-white hover:bg-[#f4f6f9] inline-flex items-center justify-center"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
@@ -536,15 +536,15 @@ export function BulkShareManagerModal({
                       aria-label={`${member.name} শেয়ার সংখ্যা`}
                       className={`w-12 h-8 text-center rounded-lg border text-sm font-bold tabular-nums-bn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
                         row.changed
-                          ? 'border-[#0e5a36] bg-white text-[#0e5a36]'
-                          : 'border-[#c8d4cc] bg-white text-[#14211a]'
+                          ? 'border-[#0f766e] bg-white text-[#0f766e]'
+                          : 'border-[#cbd5e1] bg-white text-[#111e2e]'
                       }`}
                     />
                     <button
                       type="button"
                       aria-label={`${member.name} শেয়ার বাড়ান`}
                       onClick={() => updateRowShares(member.id, row.currentShares, row.nextShares + 1)}
-                      className="w-8 h-8 rounded-lg bg-[#0e5a36] text-white hover:bg-[#093d24] inline-flex items-center justify-center"
+                      className="w-8 h-8 rounded-lg bg-[#0f766e] text-white hover:bg-[#0f2744] inline-flex items-center justify-center"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -553,7 +553,7 @@ export function BulkShareManagerModal({
                   {/* Deposit box shown ONLY when increased with arrears rule */}
                   {row.changed && row.calc && (
                     <div className="flex items-center gap-1">
-                      <span className="text-xs font-semibold text-[#35483d]">৳</span>
+                      <span className="text-xs font-semibold text-[#334155]">৳</span>
                       <input
                         type="number"
                         min={0}
@@ -561,7 +561,7 @@ export function BulkShareManagerModal({
                         value={row.customAmount !== undefined ? row.customAmount : String(row.autoDue)}
                         onChange={(e) => updateRowAmount(member.id, row.currentShares, e.target.value)}
                         aria-label={`${member.name} জমা টাকা`}
-                        className="w-24 h-8 px-2.5 text-right rounded-lg border border-[#0e5a36] bg-white text-sm font-bold text-[#0e5a36] tabular-nums-bn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="w-24 h-8 px-2.5 text-right rounded-lg border border-[#0f766e] bg-white text-sm font-bold text-[#0f766e] tabular-nums-bn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </div>
                   )}
@@ -572,7 +572,7 @@ export function BulkShareManagerModal({
                       type="button"
                       onClick={() => handleUndoExisting(row)}
                       title="এই তারিখের পরিবর্তন বাতিল করুন"
-                      className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-[#e7c5c2] bg-white text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2]"
+                      className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-[#e7c5c2] bg-white text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>মুছুন</span>
@@ -584,25 +584,25 @@ export function BulkShareManagerModal({
           })}
 
           {visibleRows.length === 0 && (
-            <p className="py-12 text-center text-sm text-[#5d7065]">
+            <p className="py-12 text-center text-sm text-[#607387]">
               কোনো সদস্য পাওয়া যায়নি।
             </p>
           )}
         </div>
 
         {/* Simple Sticky Footer */}
-        <div className="px-4 sm:px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <p className="text-xs sm:text-sm text-[#14211a] tabular-nums-bn">
+        <div className="px-4 sm:px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <p className="text-xs sm:text-sm text-[#111e2e] tabular-nums-bn">
             {changedRows.length === 0 ? (
-              <span className="text-[#5d7065]">
+              <span className="text-[#607387]">
                 যার শেয়ার বদলাতে চান তার পাশে <strong>+</strong> বা <strong>-</strong> চাপুন।
               </span>
             ) : (
               <>
-                বদলানো হয়েছে: <strong className="text-[#0e5a36]">{toBnDigits(changedRows.length)} জন</strong>
+                বদলানো হয়েছে: <strong className="text-[#0f766e]">{toBnDigits(changedRows.length)} জন</strong>
                 {rule === 'with_arrears' && totalDeposit > 0 && (
                   <>
-                    {' '}· মোট জমা: <strong className="text-[#0e5a36]">{formatBnMoney(totalDeposit)}</strong>
+                    {' '}· মোট জমা: <strong className="text-[#0f766e]">{formatBnMoney(totalDeposit)}</strong>
                   </>
                 )}
               </>
@@ -614,7 +614,7 @@ export function BulkShareManagerModal({
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="px-4 h-10 rounded-xl border border-[#c8d4cc] bg-white text-xs sm:text-sm font-semibold text-[#14211a] hover:bg-[#eef3ef]"
+              className="px-4 h-10 rounded-xl border border-[#cbd5e1] bg-white text-xs sm:text-sm font-semibold text-[#111e2e] hover:bg-[#edf1f6]"
             >
               বন্ধ
             </button>
@@ -622,7 +622,7 @@ export function BulkShareManagerModal({
               type="button"
               disabled={saving || changedRows.length === 0}
               onClick={handleSaveAll}
-              className="inline-flex items-center gap-1.5 px-5 h-10 rounded-xl bg-[#0e5a36] text-white text-xs sm:text-sm font-semibold hover:bg-[#093d24] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 h-10 rounded-xl bg-[#0f766e] text-white text-xs sm:text-sm font-semibold hover:bg-[#0f2744] disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
               <span>

@@ -12,12 +12,15 @@ import {
   X,
   RotateCcw,
   Layers,
+  Lock,
+  MessageCircle,
 } from 'lucide-react';
 import {
   MemberRecord,
   MemberWeekStatus,
   SamityState,
   UnpaidWeekBreakdown,
+  WeekClosingRecord,
   WeeklyEntryRecord,
 } from '../domain/types';
 import {
@@ -42,6 +45,8 @@ import {
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
 import { ConfirmOptions } from './ConfirmDialog';
 import { BulkShareManagerModal } from './BulkShareManagerModal';
+import { ReceiptShareModal } from './ReceiptShareModal';
+import { WeekClosingModal } from './WeekClosingModal';
 
 type CollectionFilter = 'all' | 'unpaid' | 'paid' | 'arrears';
 
@@ -63,17 +68,20 @@ interface EntryModalState {
 export function CollectionView({
   state,
   selectedFridayIso,
+  isAdmin = true,
   onSelectFriday,
   collectorName,
   onSaveEntry,
   onDeleteEntry,
   onBatchSaveEntries,
   onBatchSaveShareChanges,
+  onSaveWeekClosing,
   onRequestConfirm,
   onNotify,
 }: {
   state: SamityState;
   selectedFridayIso: string;
+  isAdmin?: boolean;
   onSelectFriday: (iso: string) => void;
   collectorName: string;
   onSaveEntry: (member: MemberRecord, entry: WeeklyEntryRecord, auditAction: string, auditDetail: string) => Promise<boolean>;
@@ -89,10 +97,13 @@ export function CollectionView({
     auditAction: string,
     auditDetail: string
   ) => Promise<boolean>;
+  onSaveWeekClosing?: (closing: WeekClosingRecord, isUpdate: boolean) => Promise<void>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const fridayInfo = FRI_BY_ISO[selectedFridayIso] || ALL_FRIDAYS[0];
+  const existingClosing = state.weekClosings?.[selectedFridayIso] || null;
+  const isWeekLockedForMe = !!existingClosing?.locked && !isAdmin;
   const [selectedMonth, setSelectedMonth] = useState(fridayInfo.monthKey);
 
   React.useEffect(() => {
@@ -123,6 +134,8 @@ export function CollectionView({
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[];
   } | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showClosingModal, setShowClosingModal] = useState(false);
+  const [receiptTarget, setReceiptTarget] = useState<{ member: MemberRecord; mode: 'receipt' | 'reminder' } | null>(null);
 
   const activeFridays = useMemo(
     () => ALL_FRIDAYS.filter((f) => f.iso >= state.config.startIso),
@@ -229,6 +242,10 @@ export function CollectionView({
 
   // CRITICAL: Single-member single-Friday tick (NEVER touches other members or prior weeks!)
   const handleToggleSingleTick = async (member: MemberRecord, status: MemberWeekStatus) => {
+    if (isWeekLockedForMe) {
+      onNotify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।', 'info');
+      return;
+    }
     if (status.coveredByIso) {
       onNotify(
         `এই সপ্তাহটি ${formatIsoToBnDate(status.coveredByIso)} তারিখের আদায়ে পরিশোধিত হয়েছে। পরিবর্তন করতে ওই তারিখটি খুলুন।`,
@@ -343,6 +360,10 @@ export function CollectionView({
   };
 
   const openEntryModal = (member: MemberRecord, status: MemberWeekStatus) => {
+    if (isWeekLockedForMe) {
+      onNotify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।', 'info');
+      return;
+    }
     const e = status.entry;
     setEntryModal({ member, iso: selectedFridayIso, status });
     // New entries start unchecked and at 0 so opening to record a loan never silently marks savings paid
@@ -388,6 +409,10 @@ export function CollectionView({
   };
 
   const handleBulkMarkPaid = () => {
+    if (isWeekLockedForMe) {
+      onNotify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।', 'info');
+      return;
+    }
     const targets = rows.filter((r) => !r.status.isPaid);
     if (targets.length === 0) {
       onNotify('এই শুক্রবারে সবার আদায় ইতিমধ্যেই সম্পন্ন হয়েছে।', 'info');
@@ -444,8 +469,8 @@ export function CollectionView({
       {/* Header & Controls */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-[#14211a]">সাপ্তাহিক আদায়</h2>
-          <p className="text-sm text-[#4a5d52] mt-0.5">
+          <h2 className="text-2xl font-bold text-[#111e2e]">সাপ্তাহিক আদায়</h2>
+          <p className="text-sm text-[#4e6075] mt-0.5">
             টিক দিলেই শুধু এই শুক্রবারের আদায় হবে। শেয়ার বদলাতে পাশের বাটন চাপুন।
           </p>
         </div>
@@ -453,31 +478,62 @@ export function CollectionView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowShareModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] transition-colors whitespace-nowrap"
+            onClick={() => setShowClosingModal(true)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+              existingClosing?.locked
+                ? 'border-[#f0d59a] bg-[#fef7e6] text-[#78350f] hover:bg-[#faeac4]'
+                : 'border-[#cbd5e1] bg-white text-[#0f2744] hover:bg-[#edf1f6]'
+            }`}
           >
-            <Layers className="w-4 h-4 text-[#0e5a36]" />
+            <Lock className="w-3.5 h-3.5 text-[#b45309]" />
+            <span>{existingClosing?.locked ? 'সপ্তাহ লক করা' : 'ক্যাশ ক্লোজিং'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowShareModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0f766e] bg-[#eefaf8] text-xs font-semibold text-[#0f2744] hover:bg-[#d9f3ee] transition-colors whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4 text-[#0f766e]" />
             <span>শেয়ার বদল</span>
           </button>
           <button
             type="button"
+            disabled={isWeekLockedForMe}
             onClick={handleBulkMarkPaid}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#eef3ef] transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#111e2e] hover:bg-[#edf1f6] disabled:opacity-50 transition-colors whitespace-nowrap"
           >
-            <CheckCheck className="w-4 h-4 text-[#0e5a36]" />
+            <CheckCheck className="w-4 h-4 text-[#0f766e]" />
             <span>বাকি সবাই আদায়</span>
           </button>
         </div>
       </div>
 
+      {existingClosing?.locked && (
+        <div className="bg-[#fef7e6] border border-[#f0d59a] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#78350f]">
+          <span className="inline-flex items-center gap-2">
+            <Lock className="w-4 h-4 text-[#b45309] shrink-0" />
+            <span>
+              <strong>সপ্তাহ লক করা:</strong> ক্লোজ করেছেন {existingClosing.closedBy || 'পরিচালক'} · হাতে গোনা নগদ {formatBnMoney(existingClosing.countedCash)} (পার্থক্য {existingClosing.diff > 0 ? '+' : ''}{formatBnMoney(existingClosing.diff)})।
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowClosingModal(true)}
+            className="font-semibold underline hover:text-[#3d2d00] whitespace-nowrap"
+          >
+            {isAdmin ? 'বিস্তারিত / আনলক' : 'বিস্তারিত দেখুন'}
+          </button>
+        </div>
+      )}
+
       {/* Undo Strip */}
       {undoSnapshot && (
-        <div className="bg-[#fcf5e0] border border-[#e6d194] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm text-[#5c4503]">
+        <div className="bg-[#fef7e6] border border-[#f0d59a] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm text-[#78350f]">
           <span>{undoSnapshot.label} সম্পন্ন হয়েছে। ভুলবশত হলে আগের অবস্থায় ফিরিয়ে আনুন।</span>
           <button
             type="button"
             onClick={handleUndoBulk}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#5c4503] text-white text-xs font-semibold hover:bg-[#3d2d00] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#78350f] text-white text-xs font-semibold hover:bg-[#3d2d00] whitespace-nowrap"
           >
             <Undo2 className="w-3.5 h-3.5" />
             <span>পূর্বাবস্থায় ফেরান</span>
@@ -486,17 +542,17 @@ export function CollectionView({
       )}
 
       {/* Filter & Week Picker Card */}
-      <section className="bg-white border border-[#dde5df] rounded-xl p-4 space-y-3.5">
+      <section className="bg-white border border-[#dde3ec] rounded-xl p-4 space-y-3.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
           <div className="lg:col-span-3">
-            <label htmlFor="coll-month" className="block text-xs font-semibold text-[#35483d] mb-1">
+            <label htmlFor="coll-month" className="block text-xs font-semibold text-[#334155] mb-1">
               মাস নির্বাচন
             </label>
             <select
               id="coll-month"
               value={selectedMonth}
               onChange={(e) => handleMonthChange(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+              className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
             >
               {activeMonths.map((m) => (
                 <option key={m.key} value={m.key}>
@@ -507,16 +563,16 @@ export function CollectionView({
           </div>
 
           <div className="lg:col-span-4">
-            <label htmlFor="coll-friday" className="block text-xs font-semibold text-[#35483d] mb-1">
+            <label htmlFor="coll-friday" className="block text-xs font-semibold text-[#334155] mb-1">
               শুক্রবার নির্বাচন
             </label>
-            <div className="flex items-center border border-[#c8d4cc] rounded-lg bg-white overflow-hidden">
+            <div className="flex items-center border border-[#cbd5e1] rounded-lg bg-white overflow-hidden">
               <button
                 type="button"
                 aria-label="আগের শুক্রবার"
                 disabled={currentFridayIndex <= 0}
                 onClick={() => stepFriday(-1)}
-                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40 shrink-0"
+                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f6f9] disabled:opacity-40 shrink-0"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -524,7 +580,7 @@ export function CollectionView({
                 id="coll-friday"
                 value={selectedFridayIso}
                 onChange={(e) => onSelectFriday(e.target.value)}
-                className="flex-1 min-w-0 h-10 px-2 bg-white border-x border-[#e3eae5] text-sm text-[#14211a] focus:outline-none"
+                className="flex-1 min-w-0 h-10 px-2 bg-white border-x border-[#e2e8f0] text-sm text-[#111e2e] focus:outline-none"
               >
                 {monthFridays.map((f) => (
                   <option key={f.iso} value={f.iso}>
@@ -537,7 +593,7 @@ export function CollectionView({
                 aria-label="পরের শুক্রবার"
                 disabled={currentFridayIndex < 0 || currentFridayIndex >= activeFridays.length - 1}
                 onClick={() => stepFriday(1)}
-                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f7f5] disabled:opacity-40 shrink-0"
+                className="h-10 w-9 flex items-center justify-center hover:bg-[#f4f6f9] disabled:opacity-40 shrink-0"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -545,25 +601,25 @@ export function CollectionView({
           </div>
 
           <div className="sm:col-span-2 lg:col-span-5">
-            <label htmlFor="coll-search" className="block text-xs font-semibold text-[#35483d] mb-1">
+            <label htmlFor="coll-search" className="block text-xs font-semibold text-[#334155] mb-1">
               সদস্য খুঁজুন
             </label>
             <div className="relative">
-              <Search className="w-4 h-4 text-[#64756a] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#64748b] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 id="coll-search"
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="নাম, কোড বা মোবাইল নম্বর লিখুন..."
-                className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
               />
               {query && (
                 <button
                   type="button"
                   aria-label="অনুসন্ধান মুছুন"
                   onClick={() => setQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64756a] hover:text-[#14211a]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#64748b] hover:text-[#111e2e]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -573,7 +629,7 @@ export function CollectionView({
         </div>
 
         {/* Summary & Segmented Filters */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-3 border-t border-[#ebf0ec]">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-3 border-t border-[#e8edf3]">
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
             {(
               [
@@ -589,8 +645,8 @@ export function CollectionView({
                 onClick={() => setFilter(btn.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums-bn text-center ${
                   filter === btn.id
-                    ? 'bg-[#0e5a36] text-white'
-                    : 'bg-[#f4f7f5] text-[#35483d] hover:bg-[#e5ede7]'
+                    ? 'bg-[#0f766e] text-white'
+                    : 'bg-[#f4f6f9] text-[#334155] hover:bg-[#e2e8f0]'
                 }`}
               >
                 {btn.label}
@@ -598,12 +654,12 @@ export function CollectionView({
             ))}
           </div>
 
-          <p className="text-xs font-semibold text-[#14211a] tabular-nums-bn">
-            আদায়: <span className="text-[#0e5a36]">{formatBnMoney(summary.totalIn)}</span>
+          <p className="text-xs font-semibold text-[#111e2e] tabular-nums-bn">
+            আদায়: <span className="text-[#0f766e]">{formatBnMoney(summary.totalIn)}</span>
             {summary.totalOut > 0 && (
               <>
-                {' '}· বিতরণ/উত্তোলন: <span className="text-[#9e2a20]">{formatBnMoney(summary.totalOut)}</span>
-                {' '}· নিট: <span className={summary.net >= 0 ? 'text-[#0e5a36]' : 'text-[#9e2a20]'}>{formatBnMoney(summary.net)}</span>
+                {' '}· বিতরণ/উত্তোলন: <span className="text-[#b91c1c]">{formatBnMoney(summary.totalOut)}</span>
+                {' '}· নিট: <span className={summary.net >= 0 ? 'text-[#0f766e]' : 'text-[#b91c1c]'}>{formatBnMoney(summary.net)}</span>
               </>
             )}
           </p>
@@ -611,13 +667,13 @@ export function CollectionView({
       </section>
 
       {/* Member Collection List */}
-      <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden">
+      <section className="bg-white border border-[#dde3ec] rounded-xl overflow-hidden">
         {filteredRows.length === 0 ? (
-          <div className="py-12 px-4 text-center text-sm text-[#5d7065]">
+          <div className="py-12 px-4 text-center text-sm text-[#607387]">
             কোনো সদস্য পাওয়া যায়নি। ফিল্টার বা অনুসন্ধান শব্দ পরিবর্তন করে দেখুন।
           </div>
         ) : (
-          <ul className="divide-y divide-[#ebf0ec]">
+          <ul className="divide-y divide-[#e8edf3]">
             {filteredRows.map(({ member, entries, status }) => {
               const isExpanded = expandedMemberId === member.id;
               const selectedArrears = selectedArrearsByMember[member.id] || [];
@@ -649,8 +705,8 @@ export function CollectionView({
                         onClick={() => handleToggleSingleTick(member, status)}
                         className={`mt-0.5 w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors ${
                           status.isPaid
-                            ? 'bg-[#0e5a36] border-[#0e5a36] text-white'
-                            : 'bg-white border-[#9cb0a3] text-transparent hover:border-[#0e5a36]'
+                            ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                            : 'bg-white border-[#9cb0a3] text-transparent hover:border-[#0f766e]'
                         }`}
                       >
                         <Check className="w-4 h-4 stroke-[3]" />
@@ -658,14 +714,14 @@ export function CollectionView({
 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="text-xs font-bold text-[#0e5a36] tabular-nums-bn">
+                          <span className="text-xs font-bold text-[#0f766e] tabular-nums-bn">
                             #{toBnDigits(member.code)}
                           </span>
-                          <span className="text-[15px] font-bold text-[#14211a]">
+                          <span className="text-[15px] font-bold text-[#111e2e]">
                             {member.name}
                           </span>
                           {getMemberLedgerPage(member) && (
-                            <span className="text-xs text-[#64756a] tabular-nums-bn">
+                            <span className="text-xs text-[#64748b] tabular-nums-bn">
                               · পৃষ্ঠা {getMemberLedgerPage(member)}
                             </span>
                           )}
@@ -675,41 +731,41 @@ export function CollectionView({
                             </span>
                           )}
                           {status.isPaidSelf && (
-                            <span className="text-xs font-semibold text-[#0e5a36]">
+                            <span className="text-xs font-semibold text-[#0f766e]">
                               · আদায় হয়েছে
                             </span>
                           )}
                           {status.coveredByIso && (
-                            <span className="text-xs font-medium text-[#54665c]">
+                            <span className="text-xs font-medium text-[#586a7e]">
                               · {formatIsoToBnDate(status.coveredByIso)} তারিখে পরিশোধিত
                             </span>
                           )}
                         </div>
 
-                        <p className="text-xs text-[#54665c] mt-0.5 tabular-nums-bn">
+                        <p className="text-xs text-[#586a7e] mt-0.5 tabular-nums-bn">
                           এই সপ্তাহ: {toBnDigits(status.sharesOnWeek)} শেয়ার ({formatBnMoney(status.weeklyDue)})
                           {status.suggestedCharge > 0 ? ` · চার্জ ${formatBnMoney(status.suggestedCharge)}` : ''}
                           {status.entry?.loanIn ? ` · ঋণ আদায় ${formatBnMoney(status.entry.loanIn)}` : ''}
                           {status.entry?.loanOut ? ` · নতুন ঋণ ${formatBnMoney(status.entry.loanOut)}` : ''}
                           {(status.preJoiningWeeksCount || 0) > 0 && !status.isPaid ? (
-                            <span className="text-[#0e5a36] font-semibold">
+                            <span className="text-[#0f766e] font-semibold">
                               {' '}· যোগদান বকেয়া: {toBnDigits(status.preJoiningWeeksCount || 0)} সপ্তাহ ({formatBnMoney(status.preJoiningSavingsDue || 0)}, জরিমানা ৳০)
                             </span>
                           ) : ''}
                           {status.unpaidPreviousWeeks.some((w) => !w.isPreJoining) ? (
-                            <span className="text-[#9e2a20] font-semibold">
+                            <span className="text-[#b91c1c] font-semibold">
                               {' '}· পূর্বের বকেয়া: {toBnDigits(status.unpaidPreviousWeeks.filter((w) => !w.isPreJoining).length)} সপ্তাহ (সঞ্চয় {formatBnMoney(status.unpaidPreviousWeeks.filter((w) => !w.isPreJoining).reduce((s, w) => s + w.savingsDue, 0))}, জরিমানা {formatBnMoney(status.totalPreviousFineDue)})
                             </span>
                           ) : ''}
                         </p>
 
                         {status.entry?.fineWaived && (
-                          <p className="text-xs text-[#8a6706] mt-0.5">
+                          <p className="text-xs text-[#92400e] mt-0.5">
                             এই সপ্তাহের জরিমানা সম্পূর্ণ মাফ{status.entry.waiveNote ? ` — ${status.entry.waiveNote}` : ''}
                           </p>
                         )}
                         {!status.entry?.fineWaived && (status.entry?.waivedAmount || 0) > 0 && (
-                          <p className="text-xs text-[#8a6706] mt-0.5 tabular-nums-bn">
+                          <p className="text-xs text-[#92400e] mt-0.5 tabular-nums-bn">
                             এই সপ্তাহে আংশিক মাফ: {formatBnMoney(status.entry!.waivedAmount)}{status.entry?.waiveNote ? ` — ${status.entry.waiveNote}` : ''}
                           </p>
                         )}
@@ -719,7 +775,7 @@ export function CollectionView({
                     {/* Right: Amount & Actions */}
                     <div className="flex flex-wrap items-center gap-2 pl-10 lg:pl-0 shrink-0">
                       <div className="text-right mr-2">
-                        <p className="text-sm font-bold text-[#14211a] tabular-nums-bn">
+                        <p className="text-sm font-bold text-[#111e2e] tabular-nums-bn">
                           {status.isPaidSelf
                             ? formatBnMoney(
                                 (status.entry?.savings || 0) +
@@ -729,7 +785,7 @@ export function CollectionView({
                               )
                             : formatBnMoney(totalToCollectNow)}
                         </p>
-                        <p className="text-[11px] text-[#64756a]">
+                        <p className="text-[11px] text-[#64748b]">
                           {status.isPaidSelf
                             ? 'মোট আদায়'
                             : autoPreJoiningIsos.length > 0 && selectedArrears.length === 0
@@ -746,8 +802,8 @@ export function CollectionView({
                           onClick={() => setExpandedMemberId(isExpanded ? null : member.id)}
                           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                             isExpanded
-                              ? 'bg-[#fcf5e0] border-[#d9b859] text-[#5c4503]'
-                              : 'bg-white border-[#e2c2bd] text-[#9e2a20] hover:bg-[#fef3f2]'
+                              ? 'bg-[#fef7e6] border-[#d9b859] text-[#78350f]'
+                              : 'bg-white border-[#e2c2bd] text-[#b91c1c] hover:bg-[#fef3f2]'
                           }`}
                         >
                           <span>বকেয়া ও মাফ ({toBnDigits(status.unpaidPreviousWeeks.length)})</span>
@@ -768,7 +824,7 @@ export function CollectionView({
                               status.arrearsFinePaid
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#8a6706] hover:bg-[#fcf5e0] transition-colors whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#92400e] hover:bg-[#fef7e6] transition-colors whitespace-nowrap"
                         >
                           {status.fineWaived || status.waivedAmount > 0 ? 'মাফ সংশোধন' : 'জরিমানা মাফ'}
                         </button>
@@ -776,8 +832,25 @@ export function CollectionView({
 
                       <button
                         type="button"
+                        onClick={() =>
+                          setReceiptTarget({
+                            member,
+                            mode: status.isPaidSelf ? 'receipt' : 'reminder',
+                          })
+                        }
+                        title={status.isPaidSelf ? 'রসিদ পাঠান (WhatsApp / SMS)' : 'বকেয়া রিমাইন্ডার পাঠান'}
+                        aria-label={`${member.name} ${status.isPaidSelf ? 'রসিদ' : 'রিমাইন্ডার'}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#dde3ec] bg-white text-xs font-semibold text-[#0f766e] hover:bg-[#eefaf8] transition-colors whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{status.isPaidSelf ? 'রসিদ' : 'তাগাদা'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isWeekLockedForMe}
                         onClick={() => openEntryModal(member, status)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-[#f4f7f5] text-xs font-semibold text-[#14211a] hover:bg-[#e5ede7] transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] bg-[#f4f6f9] text-xs font-semibold text-[#111e2e] hover:bg-[#e2e8f0] disabled:opacity-50 transition-colors whitespace-nowrap"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>এন্ট্রি</span>
@@ -787,12 +860,12 @@ export function CollectionView({
 
                   {/* Expandable Per-Week Arrears & Individual Fine Waiver Panel */}
                   {isExpanded && status.unpaidPreviousWeeks.length > 0 && (
-                    <div className="bg-[#f8faf9] border-t border-[#dde5df] px-4 sm:px-6 py-3.5 space-y-2.5">
-                      <p className="text-xs font-semibold text-[#35483d]">
+                    <div className="bg-[#f8faf9] border-t border-[#dde3ec] px-4 sm:px-6 py-3.5 space-y-2.5">
+                      <p className="text-xs font-semibold text-[#334155]">
                         {member.name}-এর পূর্বের বকেয়া সপ্তাহসমূহ — প্রতিটি সপ্তাহের জরিমানা আলাদাভাবে মাফ করুন অথবা টিক দিয়ে একসাথে আদায় করুন:
                       </p>
 
-                      <div className="divide-y divide-[#e3eae5] border-t border-b border-[#e3eae5]">
+                      <div className="divide-y divide-[#e2e8f0] border-t border-b border-[#e2e8f0]">
                         {status.unpaidPreviousWeeks.map((w: UnpaidWeekBreakdown) => {
                           const isAutoJoining = status.isJoiningWeek && !!w.isPreJoining && !status.isPaid;
                           const checked = isAutoJoining || selectedArrears.includes(w.iso);
@@ -808,14 +881,14 @@ export function CollectionView({
                                   checked={checked}
                                   disabled={isAutoJoining}
                                   onChange={() => toggleArrearSelection(member.id, w.iso)}
-                                  className="mt-1 w-4 h-4 accent-[#0e5a36] rounded shrink-0 disabled:opacity-75"
+                                  className="mt-1 w-4 h-4 accent-[#0f766e] rounded shrink-0 disabled:opacity-75"
                                 />
-                                <span className="text-xs text-[#14211a] tabular-nums-bn leading-relaxed">
+                                <span className="text-xs text-[#111e2e] tabular-nums-bn leading-relaxed">
                                   <strong>সপ্তাহ #{w.bnSerial} ({w.bnDate})</strong> · {toBnDigits(w.sharesOnWeek)} শেয়ার · সঞ্চয় {formatBnMoney(w.savingsDue)} · জরিমানা{' '}
                                   {w.isPreJoining ? (
-                                    <strong className="text-[#0e5a36]">৳০ (জরিমানা ব্যতিত · যোগদানের আগে)</strong>
+                                    <strong className="text-[#0f766e]">৳০ (জরিমানা ব্যতিত · যোগদানের আগে)</strong>
                                   ) : (
-                                    <strong className={w.netFine > 0 ? 'text-[#9e2a20]' : 'text-[#0e5a36]'}>
+                                    <strong className={w.netFine > 0 ? 'text-[#b91c1c]' : 'text-[#0f766e]'}>
                                       {w.fineWaived
                                         ? 'সম্পূর্ণ মাফ'
                                         : w.waivedAmount > 0
@@ -824,7 +897,7 @@ export function CollectionView({
                                     </strong>
                                   )}
                                   {w.waiveNote && (
-                                    <span className="text-[#5d7065] block">কারণ: {w.waiveNote}</span>
+                                    <span className="text-[#607387] block">কারণ: {w.waiveNote}</span>
                                   )}
                                 </span>
                               </label>
@@ -841,7 +914,7 @@ export function CollectionView({
                                       existingPrevEntry
                                     )
                                   }
-                                  className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fcf5e0] text-xs font-semibold text-[#5c4503] hover:bg-[#f6e8bd] transition-colors whitespace-nowrap"
+                                  className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fef7e6] text-xs font-semibold text-[#78350f] hover:bg-[#f6e8bd] transition-colors whitespace-nowrap"
                                 >
                                   {w.fineWaived || w.waivedAmount > 0 ? 'মাফ পরিবর্তন' : 'এই সপ্তাহের জরিমানা মাফ'}
                                 </button>
@@ -853,13 +926,13 @@ export function CollectionView({
 
                       {selectedArrears.length > 0 && !status.isPaidSelf && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <span className="text-xs text-[#35483d] tabular-nums-bn">
+                          <span className="text-xs text-[#334155] tabular-nums-bn">
                             নির্বাচিত {toBnDigits(selectedArrears.length)}টি বকেয়া + এই সপ্তাহ মোট: <strong>{formatBnMoney(totalToCollectNow)}</strong>
                           </span>
                           <button
                             type="button"
                             onClick={() => handleToggleSingleTick(member, status)}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] transition-colors whitespace-nowrap"
+                            className="px-3.5 py-1.5 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] transition-colors whitespace-nowrap"
                           >
                             নির্বাচিত সপ্তাহসহ আদায় করুন
                           </button>
@@ -884,32 +957,32 @@ export function CollectionView({
             if (e.target === e.currentTarget) setWaiverModal(null);
           }}
         >
-          <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
-              <h3 className="text-lg font-bold text-[#14211a]">আলাদা জরিমানা মাফ</h3>
+          <div className="w-full max-w-md bg-white border border-[#dde3ec] rounded-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde3ec]">
+              <h3 className="text-lg font-bold text-[#111e2e]">আলাদা জরিমানা মাফ</h3>
               <button
                 type="button"
                 onClick={() => setWaiverModal(null)}
                 aria-label="বন্ধ করুন"
-                className="p-1 rounded hover:bg-[#f4f7f5]"
+                className="p-1 rounded hover:bg-[#f4f6f9]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="text-sm text-[#35483d] leading-relaxed">
+              <div className="text-sm text-[#334155] leading-relaxed">
                 <p><strong>সদস্য:</strong> {waiverModal.member.name}</p>
                 <p className="tabular-nums-bn">
                   <strong>সপ্তাহ:</strong> {waiverModal.weekLabel} · নির্ধারিত জরিমানা {formatBnMoney(waiverModal.baseFine)}
                 </p>
-                <p className="text-xs text-[#64756a] mt-1">
+                <p className="text-xs text-[#64748b] mt-1">
                   এই পরিবর্তন শুধুমাত্র এই একটি সপ্তাহের জরিমানার ওপর প্রযোজ্য হবে।
                 </p>
               </div>
 
               <div>
-                <label htmlFor="waive-amount" className="block text-xs font-semibold text-[#35483d] mb-1">
+                <label htmlFor="waive-amount" className="block text-xs font-semibold text-[#334155] mb-1">
                   মাফের পরিমাণ (টাকা — সর্বোচ্চ {formatBnMoney(waiverModal.baseFine)})
                 </label>
                 <input
@@ -920,20 +993,20 @@ export function CollectionView({
                   step="0.5"
                   value={waiverAmountInput}
                   onChange={(e) => setWaiverAmountInput(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                 />
                 <div className="flex items-center gap-2 mt-2">
                   <button
                     type="button"
                     onClick={() => setWaiverAmountInput(String(waiverModal.baseFine))}
-                    className="px-2.5 py-1 rounded border border-[#c8d4cc] bg-[#f4f7f5] text-xs font-medium hover:bg-[#e5ede7]"
+                    className="px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f4f6f9] text-xs font-medium hover:bg-[#e2e8f0]"
                   >
                     সম্পূর্ণ মাফ ({formatBnMoney(waiverModal.baseFine)})
                   </button>
                   <button
                     type="button"
                     onClick={() => setWaiverAmountInput(String(round2(waiverModal.baseFine / 2)))}
-                    className="px-2.5 py-1 rounded border border-[#c8d4cc] bg-[#f4f7f5] text-xs font-medium hover:bg-[#e5ede7]"
+                    className="px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f4f6f9] text-xs font-medium hover:bg-[#e2e8f0]"
                   >
                     অর্ধেক ({formatBnMoney(round2(waiverModal.baseFine / 2))})
                   </button>
@@ -941,7 +1014,7 @@ export function CollectionView({
               </div>
 
               <div>
-                <label htmlFor="waive-note" className="block text-xs font-semibold text-[#35483d] mb-1">
+                <label htmlFor="waive-note" className="block text-xs font-semibold text-[#334155] mb-1">
                   মাফের কারণ (ঐচ্ছিক)
                 </label>
                 <input
@@ -951,16 +1024,16 @@ export function CollectionView({
                   value={waiverNoteInput}
                   onChange={(e) => setWaiverNoteInput(e.target.value)}
                   placeholder="যেমন: অসুস্থতা, পারিবারিক সমস্যা, কমিটির সিদ্ধান্ত"
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec]">
               <button
                 type="button"
                 onClick={() => submitWaiver(0)}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2]"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2]"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>জরিমানা পুনর্বহাল</span>
@@ -969,14 +1042,14 @@ export function CollectionView({
                 <button
                   type="button"
                   onClick={() => setWaiverModal(null)}
-                  className="px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold"
+                  className="px-3.5 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold"
                 >
                   বাতিল
                 </button>
                 <button
                   type="button"
                   onClick={() => submitWaiver()}
-                  className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]"
+                  className="px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]"
                 >
                   সংরক্ষণ করুন
                 </button>
@@ -998,12 +1071,12 @@ export function CollectionView({
         >
           <form
             onSubmit={submitEntryModal}
-            className="w-full max-w-lg bg-white border border-[#dde5df] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
+            className="w-full max-w-lg bg-white border border-[#dde3ec] rounded-xl overflow-hidden max-h-[90vh] flex flex-col"
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde5df]">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#dde3ec]">
               <div>
-                <h3 className="text-lg font-bold text-[#14211a]">{entryModal.member.name}</h3>
-                <p className="text-xs text-[#54665c]">
+                <h3 className="text-lg font-bold text-[#111e2e]">{entryModal.member.name}</h3>
+                <p className="text-xs text-[#586a7e]">
                   সপ্তাহ #{currentWeekBnSerial} ({fridayInfo.bnDate}) · {toBnDigits(entryModal.status.sharesOnWeek)} শেয়ার
                 </p>
               </div>
@@ -1011,7 +1084,7 @@ export function CollectionView({
                 type="button"
                 onClick={() => setEntryModal(null)}
                 aria-label="বন্ধ করুন"
-                className="p-1 rounded hover:bg-[#f4f7f5]"
+                className="p-1 rounded hover:bg-[#f4f6f9]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1024,15 +1097,15 @@ export function CollectionView({
                 const expectedSavings = entryModal.status.weeklyDue;
                 const diff = round2(enteredSavings - expectedSavings);
                 return (
-                  <div className="bg-[#f4f7f5] border border-[#dde5df] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="space-y-0.5 text-[#35483d]">
+                  <div className="bg-[#f4f6f9] border border-[#dde3ec] rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5 text-[#334155]">
                       <p>
                         নির্ধারিত সঞ্চয়:{' '}
-                        <strong className="text-[#14211a] tabular-nums-bn">{formatBnMoney(expectedSavings)}</strong>{' '}
+                        <strong className="text-[#111e2e] tabular-nums-bn">{formatBnMoney(expectedSavings)}</strong>{' '}
                         ({toBnDigits(entryModal.status.sharesOnWeek)} শেয়ার)
                       </p>
                       {enteredSavings > 0 && diff !== 0 && (
-                        <p className={diff > 0 ? 'text-[#0e5a36] font-semibold' : 'text-[#9e2a20] font-semibold'}>
+                        <p className={diff > 0 ? 'text-[#0f766e] font-semibold' : 'text-[#b91c1c] font-semibold'}>
                           {diff > 0
                             ? `+${formatBnMoney(diff)} অতিরিক্ত জমা (যেমন: শেয়ার সমন্বয় / অগ্রিম)`
                             : `${formatBnMoney(Math.abs(diff))} কম জমা`}
@@ -1048,7 +1121,7 @@ export function CollectionView({
                           savings: String(expectedSavings),
                         }))
                       }
-                      className="px-2.5 py-1.5 rounded-lg border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0e5a36] hover:bg-[#eef6f1] whitespace-nowrap"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#b9d9c6] bg-white text-[11px] font-semibold text-[#0f766e] hover:bg-[#eef6f1] whitespace-nowrap"
                     >
                       নির্ধারিত অঙ্ক বসান
                     </button>
@@ -1056,99 +1129,99 @@ export function CollectionView({
                 );
               })()}
 
-              <label className="flex items-center gap-2.5 text-sm font-semibold text-[#14211a]">
+              <label className="flex items-center gap-2.5 text-sm font-semibold text-[#111e2e]">
                 <input
                   type="checkbox"
                   checked={entryForm.paid}
                   onChange={(e) => setEntryForm((f) => ({ ...f, paid: e.target.checked }))}
-                  className="w-4 h-4 accent-[#0e5a36]"
+                  className="w-4 h-4 accent-[#0f766e]"
                 />
                 <span>এই সপ্তাহ পরিশোধিত হিসেবে চিহ্নিত করুন</span>
               </label>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">সঞ্চয় জমা (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">সঞ্চয় জমা (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="0.5"
                     value={entryForm.savings}
                     onChange={(e) => setEntryForm((f) => ({ ...f, savings: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">সঞ্চয় উত্তোলন (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">সঞ্চয় উত্তোলন (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="0.5"
                     value={entryForm.withdraw}
                     onChange={(e) => setEntryForm((f) => ({ ...f, withdraw: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">নতুন ঋণ প্রদান (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">নতুন ঋণ প্রদান (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={entryForm.loanOut}
                     onChange={(e) => setEntryForm((f) => ({ ...f, loanOut: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">ঋণ আদায় / ফেরত (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">ঋণ আদায় / ফেরত (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={entryForm.loanIn}
                     onChange={(e) => setEntryForm((f) => ({ ...f, loanIn: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">সার্ভিস চার্জ (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">সার্ভিস চার্জ (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="0.5"
                     value={entryForm.charge}
                     onChange={(e) => setEntryForm((f) => ({ ...f, charge: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#35483d] mb-1">জরিমানা আদায় (৳)</label>
+                  <label className="block text-xs font-semibold text-[#334155] mb-1">জরিমানা আদায় (৳)</label>
                   <input
                     type="number"
                     min={0}
                     step="0.5"
                     value={entryForm.fine}
                     onChange={(e) => setEntryForm((f) => ({ ...f, fine: e.target.value }))}
-                    className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
+                    className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm tabular-nums-bn"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#35483d] mb-1">মন্তব্য / নোট</label>
+                <label className="block text-xs font-semibold text-[#334155] mb-1">মন্তব্য / নোট</label>
                 <input
                   type="text"
                   maxLength={240}
                   value={entryForm.note}
                   onChange={(e) => setEntryForm((f) => ({ ...f, note: e.target.value }))}
                   placeholder="প্রয়োজনীয় বিবরণ লিখুন"
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-[#f4f7f5] border-t border-[#dde5df]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 bg-[#f4f6f9] border-t border-[#dde3ec]">
               {entryModal.status.entry ? (
                 <button
                   type="button"
@@ -1157,7 +1230,7 @@ export function CollectionView({
                     const ok = await onDeleteEntry(m, selectedFridayIso);
                     if (ok) setEntryModal(null);
                   }}
-                  className="px-3 py-2 rounded-lg text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2]"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2]"
                 >
                   এন্ট্রি মুছুন
                 </button>
@@ -1168,13 +1241,13 @@ export function CollectionView({
                 <button
                   type="button"
                   onClick={() => setEntryModal(null)}
-                  className="px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold"
+                  className="px-3.5 py-2 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold"
                 >
                   বাতিল
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24]"
+                  className="px-4 py-2 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744]"
                 >
                   সংরক্ষণ করুন
                 </button>
@@ -1193,6 +1266,30 @@ export function CollectionView({
           onRequestConfirm={onRequestConfirm}
           onNotify={onNotify}
           onClose={() => setShowShareModal(false)}
+        />
+      )}
+
+      {showClosingModal && onSaveWeekClosing && (
+        <WeekClosingModal
+          state={state}
+          iso={selectedFridayIso}
+          existingClosing={existingClosing}
+          isAdmin={isAdmin}
+          collectorName={collectorName}
+          onSaveClosing={onSaveWeekClosing}
+          onClose={() => setShowClosingModal(false)}
+        />
+      )}
+
+      {receiptTarget && (
+        <ReceiptShareModal
+          config={state.config}
+          member={receiptTarget.member}
+          entries={state.entriesByMember[memberDocId(receiptTarget.member.id)]}
+          iso={selectedFridayIso}
+          initialMode={receiptTarget.mode}
+          onClose={() => setReceiptTarget(null)}
+          onNotify={onNotify}
         />
       )}
     </div>

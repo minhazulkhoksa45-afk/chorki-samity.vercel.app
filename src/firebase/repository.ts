@@ -29,6 +29,8 @@ import {
   CashEntryRecord,
   DEFAULT_CONFIG,
   MemberRecord,
+  NoticeCategory,
+  NoticeRecord,
   OfficerRecord,
   OfficerRole,
   RateHistoryEntry,
@@ -37,6 +39,7 @@ import {
   SCHEMA_LIMITS,
   UidAccessRecord,
   UserAccessRole,
+  WeekClosingRecord,
   WeeklyEntryRecord,
 } from '../domain/types';
 import {
@@ -281,13 +284,58 @@ function parseConfigSnap(cfgRes: Awaited<ReturnType<typeof getDoc>> | null): Sam
   return config;
 }
 
+function parseNoticeDocs(docs: QueryDocumentSnapshot<DocumentData>[]): NoticeRecord[] {
+  const out: NoticeRecord[] = [];
+  for (const docSnap of docs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    const cat = String(d.category || 'general');
+    const category: NoticeCategory =
+      cat === 'meeting' || cat === 'holiday' || cat === 'rule' ? cat : 'general';
+    out.push({
+      id: String(d.id || docSnap.id),
+      title: String(d.title || ''),
+      body: String(d.body || ''),
+      category,
+      pinned: !!d.pinned,
+      dateIso: isValidIso(d.dateIso) ? d.dateIso : DEFAULT_CONFIG.startIso,
+      authorName: String(d.authorName || ''),
+      createdAtMs: toTimestampMs(d.createdAt),
+      updatedAtMs: toTimestampMs(d.updatedAt),
+    });
+  }
+  out.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAtMs - a.createdAtMs);
+  return out;
+}
+
+function parseWeekClosingDocs(docs: QueryDocumentSnapshot<DocumentData>[]): Record<string, WeekClosingRecord> {
+  const map: Record<string, WeekClosingRecord> = {};
+  for (const docSnap of docs) {
+    const d = docSnap.data() as Record<string, unknown>;
+    const iso = isValidIso(d.iso) ? d.iso : docSnap.id;
+    if (!isValidIso(iso)) continue;
+    map[iso] = {
+      iso,
+      expectedCash: Number(d.expectedCash) || 0,
+      countedCash: Number(d.countedCash) || 0,
+      diff: Number(d.diff) || 0,
+      note: String(d.note || ''),
+      locked: !!d.locked,
+      closedBy: String(d.closedBy || ''),
+      closedAtMs: toTimestampMs(d.closedAt),
+    };
+  }
+  return map;
+}
+
 function parseStaffDocs(
   cfgRes: Awaited<ReturnType<typeof getDoc>> | null,
   offDocs: QueryDocumentSnapshot<DocumentData>[],
   memDocs: QueryDocumentSnapshot<DocumentData>[],
   entryDocs: QueryDocumentSnapshot<DocumentData>[],
   expDocs: QueryDocumentSnapshot<DocumentData>[],
-  logDocs: QueryDocumentSnapshot<DocumentData>[]
+  logDocs: QueryDocumentSnapshot<DocumentData>[],
+  noticeDocs: QueryDocumentSnapshot<DocumentData>[] = [],
+  closingDocs: QueryDocumentSnapshot<DocumentData>[] = []
 ): SamityState {
   const config = parseConfigSnap(cfgRes);
 
@@ -389,7 +437,10 @@ function parseStaffDocs(
   }
   auditLogs.sort((a, b) => b.createdAtMs - a.createdAtMs);
 
-  return { config, officers, members, entriesByMember, cashEntries, auditLogs };
+  const notices = parseNoticeDocs(noticeDocs);
+  const weekClosings = parseWeekClosingDocs(closingDocs);
+
+  return { config, officers, members, entriesByMember, cashEntries, auditLogs, notices, weekClosings };
 }
 
 /** Paginate any Firestore query using startAfter() so large collections are never silently truncated */
@@ -444,7 +495,7 @@ export async function loadStaffSamityStateFromCache(): Promise<SamityState | nul
  */
 export async function loadStaffSamityState(): Promise<SamityState> {
   try {
-    const [cfgRes, offDocs, memDocs, entryDocs, expDocs, logRes] = await Promise.all([
+    const [cfgRes, offDocs, memDocs, entryDocs, expDocs, logRes, noticeRes, closingRes] = await Promise.all([
       getDoc(doc(db, 'samity', 'config')),
       fetchAllPaginated(
         (cur, size = 200) =>
@@ -475,9 +526,20 @@ export async function loadStaffSamityState(): Promise<SamityState> {
       getDocs(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(async () => {
         return getDocs(query(collection(db, 'auditLogs'), where('action', '!=', ''), limit(80)));
       }),
+      getDocs(query(collection(db, 'notices'), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'weekClosings'), limit(260))).catch(() => null),
     ]);
 
-    return parseStaffDocs(cfgRes, offDocs, memDocs, entryDocs, expDocs, logRes.docs);
+    return parseStaffDocs(
+      cfgRes,
+      offDocs,
+      memDocs,
+      entryDocs,
+      expDocs,
+      logRes.docs,
+      noticeRes ? noticeRes.docs : [],
+      closingRes ? closingRes.docs : []
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'samity state');
   }
@@ -1402,6 +1464,93 @@ export async function revokeUidAccess(uid: string): Promise<void> {
     await deleteDoc(doc(db, 'uidAccess', uid));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `uidAccess/${uid}`);
+  }
+}
+
+export async function upsertNoticeDoc(notice: NoticeRecord, isUpdate: boolean): Promise<void> {
+  const uid = requireUid();
+  const ref = doc(db, 'notices', notice.id);
+  try {
+    if (isUpdate) {
+      await updateDoc(ref, {
+        title: notice.title.trim().slice(0, SCHEMA_LIMITS.NOTICE_TITLE_MAX),
+        body: notice.body.trim().slice(0, SCHEMA_LIMITS.NOTICE_BODY_MAX),
+        category: notice.category,
+        pinned: !!notice.pinned,
+        dateIso: isValidIso(notice.dateIso) ? notice.dateIso : DEFAULT_CONFIG.startIso,
+        authorName: notice.authorName.trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: notice.id,
+        title: notice.title.trim().slice(0, SCHEMA_LIMITS.NOTICE_TITLE_MAX),
+        body: notice.body.trim().slice(0, SCHEMA_LIMITS.NOTICE_BODY_MAX),
+        category: notice.category,
+        pinned: !!notice.pinned,
+        dateIso: isValidIso(notice.dateIso) ? notice.dateIso : DEFAULT_CONFIG.startIso,
+        authorName: notice.authorName.trim().slice(0, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        createdBy: uid,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isUpdate ? OperationType.UPDATE : OperationType.CREATE, `notices/${notice.id}`);
+  }
+}
+
+export async function deleteNoticeDoc(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'notices', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `notices/${id}`);
+  }
+}
+
+export async function loadNoticesForMember(): Promise<NoticeRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'notices'), limit(50)));
+    return parseNoticeDocs(snap.docs);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveWeekClosingDoc(
+  closing: WeekClosingRecord,
+  isUpdate: boolean
+): Promise<void> {
+  const uid = requireUid();
+  const ref = doc(db, 'weekClosings', closing.iso);
+  try {
+    if (isUpdate) {
+      await updateDoc(ref, {
+        expectedCash: round2(closing.expectedCash),
+        countedCash: round2(closing.countedCash),
+        diff: round2(closing.diff),
+        note: closing.note.trim().slice(0, SCHEMA_LIMITS.CLOSING_NOTE_MAX),
+        locked: !!closing.locked,
+        closedBy: closing.closedBy.trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    } else {
+      await setDoc(ref, {
+        iso: closing.iso,
+        expectedCash: round2(closing.expectedCash),
+        countedCash: round2(closing.countedCash),
+        diff: round2(closing.diff),
+        note: closing.note.trim().slice(0, SCHEMA_LIMITS.CLOSING_NOTE_MAX),
+        locked: !!closing.locked,
+        closedBy: closing.closedBy.trim().slice(0, 80),
+        closedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, isUpdate ? OperationType.UPDATE : OperationType.CREATE, `weekClosings/${closing.iso}`);
   }
 }
 

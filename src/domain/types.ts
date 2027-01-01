@@ -208,6 +208,32 @@ export interface MemberLedgerSummary {
   paidWeeksCount: number;
 }
 
+export const NOTICE_CATEGORIES = ['general', 'meeting', 'holiday', 'rule'] as const;
+export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
+
+export interface NoticeRecord {
+  id: string;
+  title: string;
+  body: string;
+  category: NoticeCategory;
+  pinned: boolean;
+  dateIso: string; // YYYY-MM-DD
+  authorName: string;
+  createdAtMs: number;
+  updatedAtMs?: number;
+}
+
+export interface WeekClosingRecord {
+  iso: string; // YYYY-MM-DD (Friday)
+  expectedCash: number;
+  countedCash: number;
+  diff: number;
+  note: string;
+  locked: boolean;
+  closedBy: string;
+  closedAtMs: number;
+}
+
 export interface SamityState {
   config: SamityConfig;
   officers: OfficerRecord[];
@@ -215,6 +241,8 @@ export interface SamityState {
   entriesByMember: Record<string, Record<string, WeeklyEntryRecord>>;
   cashEntries: CashEntryRecord[];
   auditLogs: AuditLogRecord[];
+  notices?: NoticeRecord[];
+  weekClosings?: Record<string, WeekClosingRecord>;
 }
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'minhazulkhoksa45@gmail.com';
@@ -245,4 +273,7 @@ export const SCHEMA_LIMITS = {
   LEDGER_PAGE_MAX: 40,
   MAX_SHARES_HARD: 500,
   MAX_AMOUNT: 100000000,
+  NOTICE_TITLE_MAX: 140,
+  NOTICE_BODY_MAX: 1000,
+  CLOSING_NOTE_MAX: 240,
 } as const;

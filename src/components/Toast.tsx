@@ -30,7 +30,7 @@ export function ToastBanner({
       ? 'bg-[#7a1b14] text-white border-[#99241b]'
       : toast.type === 'info'
         ? 'bg-[#1c3226] text-white border-[#2d4d3b]'
-        : 'bg-[#093d24] text-white border-[#0e5a36]';
+        : 'bg-[#0f2744] text-white border-[#0f766e]';
 
   return (
     <div

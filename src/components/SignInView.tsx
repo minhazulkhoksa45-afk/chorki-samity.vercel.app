@@ -83,7 +83,7 @@ export function SignInView({
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f7f5] flex flex-col">
+    <div className="min-h-screen bg-[#f4f6f9] flex flex-col">
       <main className="flex-1 w-full flex flex-col items-center justify-center px-5 py-10">
         <div className="w-full max-w-[420px] space-y-6">
           {/* Minimal Centered Cooperative Brand */}
@@ -94,38 +94,38 @@ export function SignInView({
               width={80}
               height={80}
               decoding="async"
-              className="w-20 h-20 rounded-full object-contain border border-[#dde5df] bg-white p-1"
+              className="w-20 h-20 rounded-full object-contain border border-[#dde3ec] bg-white p-1"
             />
             <div className="space-y-1">
-              <h1 className="text-3xl font-bold text-[#093d24] leading-tight">
+              <h1 className="text-3xl font-bold text-[#0f2744] leading-tight">
                 {DEFAULT_CONFIG.name}
               </h1>
-              <p className="text-sm text-[#4a5d52]">
+              <p className="text-sm text-[#4e6075]">
                 {DEFAULT_CONFIG.address} · স্থাপিত {DEFAULT_CONFIG.established}
               </p>
             </div>
           </div>
 
           {/* Clean Login Card */}
-          <div className="bg-white border border-[#dde5df] rounded-2xl p-6 space-y-5">
+          <div className="bg-white border border-[#dde3ec] rounded-2xl p-6 space-y-5">
             {unassignedLabel ? (
               <div className="space-y-4">
                 <div className="space-y-1.5 text-center">
-                  <h2 className="text-lg font-bold text-[#14211a]">অনুমোদন অপেক্ষমাণ</h2>
-                  <p className="text-sm text-[#4a5d52] leading-relaxed">
-                    <strong className="text-[#14211a]">{unassignedLabel}</strong> অ্যাকাউন্টটি অ্যাডমিনের অনুমোদনের অপেক্ষায় আছে।
+                  <h2 className="text-lg font-bold text-[#111e2e]">অনুমোদন অপেক্ষমাণ</h2>
+                  <p className="text-sm text-[#4e6075] leading-relaxed">
+                    <strong className="text-[#111e2e]">{unassignedLabel}</strong> অ্যাকাউন্টটি অ্যাডমিনের অনুমোদনের অপেক্ষায় আছে।
                   </p>
                 </div>
 
                 {errorMessage && (
-                  <div role="alert" className="p-3 rounded-xl bg-[#fef3f2] border border-[#fecdca] text-[#912018] text-xs flex items-start gap-2">
+                  <div role="alert" className="p-3 rounded-xl bg-[#fef3f2] border border-[#fecdca] text-[#991b1b] text-xs flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{errorMessage}</span>
                   </div>
                 )}
 
                 {noticeMessage && (
-                  <div className="p-3 rounded-xl bg-[#eef7f1] border border-[#a6d6b8] text-[#0e5a36] text-xs flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-[#eefaf8] border border-[#7bd0c3] text-[#0f766e] text-xs flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{noticeMessage}</span>
                   </div>
@@ -137,9 +137,9 @@ export function SignInView({
                       e.preventDefault();
                       await onSubmitAccessRequest(requestName);
                     }}
-                    className="space-y-2.5 pt-2 border-t border-[#ebf0ec]"
+                    className="space-y-2.5 pt-2 border-t border-[#e8edf3]"
                   >
-                    <label htmlFor="req-fullname" className="block text-xs font-semibold text-[#35483d]">
+                    <label htmlFor="req-fullname" className="block text-xs font-semibold text-[#334155]">
                       আপনার নাম দিয়ে অনুমোদনের অনুরোধ পাঠান / পুনরায় পাঠান
                     </label>
                     <input
@@ -150,12 +150,12 @@ export function SignInView({
                       value={requestName}
                       onChange={(e) => setRequestName(e.target.value)}
                       placeholder="পূর্ণ নাম লিখুন"
-                      className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                      className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
                     />
                     <button
                       type="submit"
                       disabled={busy}
-                      className="w-full h-10 rounded-xl border border-[#0e5a36] bg-[#eef7f1] hover:bg-[#dfeee5] disabled:opacity-60 text-[#093d24] text-xs font-semibold transition-colors"
+                      className="w-full h-10 rounded-xl border border-[#0f766e] bg-[#eefaf8] hover:bg-[#d9f3ee] disabled:opacity-60 text-[#0f2744] text-xs font-semibold transition-colors"
                     >
                       {busy ? 'পাঠানো হচ্ছে...' : 'অনুমোদনের অনুরোধ পাঠান'}
                     </button>
@@ -167,14 +167,14 @@ export function SignInView({
                     type="button"
                     disabled={busy}
                     onClick={onRefreshAccess}
-                    className="flex-1 h-11 rounded-xl bg-[#0e5a36] hover:bg-[#093d24] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                    className="flex-1 h-11 rounded-xl bg-[#0f766e] hover:bg-[#0f2744] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
                   >
                     {busy ? 'যাচাই হচ্ছে...' : 'পুনরায় যাচাই করুন'}
                   </button>
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] text-[#14211a] text-sm font-semibold transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 h-11 px-4 rounded-xl border border-[#cbd5e1] bg-white hover:bg-[#f4f6f9] text-[#111e2e] text-sm font-semibold transition-colors"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>বের হন</span>
@@ -183,14 +183,14 @@ export function SignInView({
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#eef3ef]">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#edf1f6]">
                   <button
                     type="button"
                     onClick={() => setMode('login')}
                     className={`h-9 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
                       mode === 'login'
-                        ? 'bg-white text-[#093d24]'
-                        : 'text-[#4a5d52] hover:text-[#14211a]'
+                        ? 'bg-white text-[#0f2744]'
+                        : 'text-[#4e6075] hover:text-[#111e2e]'
                     }`}
                   >
                     প্রবেশ করুন
@@ -200,8 +200,8 @@ export function SignInView({
                     onClick={() => setMode('register')}
                     className={`h-9 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
                       mode === 'register'
-                        ? 'bg-white text-[#093d24]'
-                        : 'text-[#4a5d52] hover:text-[#14211a]'
+                        ? 'bg-white text-[#0f2744]'
+                        : 'text-[#4e6075] hover:text-[#111e2e]'
                     }`}
                   >
                     নতুন অ্যাকাউন্ট
@@ -209,14 +209,14 @@ export function SignInView({
                 </div>
 
                 {errorMessage && (
-                  <div role="alert" className="p-3 rounded-xl bg-[#fef3f2] border border-[#fecdca] text-[#912018] text-sm flex items-start gap-2">
+                  <div role="alert" className="p-3 rounded-xl bg-[#fef3f2] border border-[#fecdca] text-[#991b1b] text-sm flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span className="leading-snug">{errorMessage}</span>
                   </div>
                 )}
 
                 {noticeMessage && (
-                  <div className="p-3 rounded-xl bg-[#eef7f1] border border-[#a6d6b8] text-[#0e5a36] text-sm flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-[#eefaf8] border border-[#7bd0c3] text-[#0f766e] text-sm flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                     <span className="leading-snug">{noticeMessage}</span>
                   </div>
@@ -225,7 +225,7 @@ export function SignInView({
                 <form onSubmit={handleSubmit} className="space-y-3.5">
                   {mode === 'register' && (
                     <div>
-                      <label htmlFor="auth-fullname" className="block text-xs font-semibold text-[#35483d] mb-1">
+                      <label htmlFor="auth-fullname" className="block text-xs font-semibold text-[#334155] mb-1">
                         আপনার নাম
                       </label>
                       <input
@@ -237,13 +237,13 @@ export function SignInView({
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder="পূর্ণ নাম লিখুন"
-                        className="w-full h-11 px-3.5 rounded-xl border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                        className="w-full h-11 px-3.5 rounded-xl border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
                       />
                     </div>
                   )}
 
                   <div>
-                    <label htmlFor="auth-identifier" className="block text-xs font-semibold text-[#35483d] mb-1">
+                    <label htmlFor="auth-identifier" className="block text-xs font-semibold text-[#334155] mb-1">
                       মোবাইল নাম্বার অথবা ইমেইল
                     </label>
                     <input
@@ -254,13 +254,13 @@ export function SignInView({
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder="01XXXXXXXXX বা example@gmail.com"
-                      className="w-full h-11 px-3.5 rounded-xl border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                      className="w-full h-11 px-3.5 rounded-xl border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
                     />
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <label htmlFor="auth-password" className="text-xs font-semibold text-[#35483d]">
+                      <label htmlFor="auth-password" className="text-xs font-semibold text-[#334155]">
                         {mode === 'register' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)' : 'পাসওয়ার্ড'}
                       </label>
                       {mode === 'login' && (
@@ -268,7 +268,7 @@ export function SignInView({
                           type="button"
                           disabled={busy}
                           onClick={() => onPasswordReset(identifier)}
-                          className="text-xs font-medium text-[#0e5a36] hover:underline whitespace-nowrap"
+                          className="text-xs font-medium text-[#0f766e] hover:underline whitespace-nowrap"
                         >
                           ভুলে গেছেন?
                         </button>
@@ -284,13 +284,13 @@ export function SignInView({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-[#c8d4cc] bg-white text-sm text-[#14211a]"
+                        className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-[#cbd5e1] bg-white text-sm text-[#111e2e]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#54665c] hover:text-[#14211a]"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#586a7e] hover:text-[#111e2e]"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -300,7 +300,7 @@ export function SignInView({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full h-11 rounded-xl bg-[#0e5a36] hover:bg-[#093d24] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
+                    className="w-full h-11 rounded-xl bg-[#0f766e] hover:bg-[#0f2744] disabled:opacity-60 text-white text-sm font-semibold transition-colors"
                   >
                     {busy
                       ? 'অপেক্ষা করুন...'
@@ -310,17 +310,17 @@ export function SignInView({
                   </button>
                 </form>
 
-                <div className="flex items-center gap-3 text-xs text-[#64756a]">
-                  <span className="flex-1 h-px bg-[#dde5df]" />
+                <div className="flex items-center gap-3 text-xs text-[#64748b]">
+                  <span className="flex-1 h-px bg-[#dde3ec]" />
                   <span>অথবা</span>
-                  <span className="flex-1 h-px bg-[#dde5df]" />
+                  <span className="flex-1 h-px bg-[#dde3ec]" />
                 </div>
 
                 <button
                   type="button"
                   disabled={busy}
                   onClick={onGoogleSignIn}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2.5 px-4 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f7faf8] disabled:opacity-60 text-[#1f1f1f] text-sm font-semibold transition-colors"
+                  className="w-full h-11 inline-flex items-center justify-center gap-2.5 px-4 rounded-xl border border-[#cbd5e1] bg-white hover:bg-[#f7f9fc] disabled:opacity-60 text-[#1f1f1f] text-sm font-semibold transition-colors"
                 >
                   <GoogleMark />
                   <span>গুগল দিয়ে প্রবেশ করুন</span>
@@ -332,7 +332,7 @@ export function SignInView({
         </div>
       </main>
 
-      <footer className="w-full px-5 py-4 text-center text-xs text-[#5d7065]">
+      <footer className="w-full px-5 py-4 text-center text-xs text-[#607387]">
         © {DEFAULT_CONFIG.name} · {DEFAULT_CONFIG.address}
       </footer>
     </div>

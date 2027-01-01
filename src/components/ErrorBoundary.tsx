@@ -39,15 +39,15 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#f4f7f5] flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-xl p-6 text-center">
-            <AlertTriangle className="w-10 h-10 text-[#b42318] mx-auto mb-3" />
-            <h1 className="text-xl font-bold text-[#14211a] mb-2">একটি সমস্যা হয়েছে</h1>
-            <p className="text-sm text-[#4a5d52] leading-relaxed mb-5">{this.state.errorMessage}</p>
+        <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-[#dde3ec] rounded-xl p-6 text-center">
+            <AlertTriangle className="w-10 h-10 text-[#b91c1c] mx-auto mb-3" />
+            <h1 className="text-xl font-bold text-[#111e2e] mb-2">একটি সমস্যা হয়েছে</h1>
+            <p className="text-sm text-[#4e6075] leading-relaxed mb-5">{this.state.errorMessage}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#0f766e] text-white text-sm font-semibold hover:bg-[#0f2744] transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-4 h-4" />
               পুনরায় লোড করুন

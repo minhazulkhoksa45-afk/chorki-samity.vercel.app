@@ -163,9 +163,9 @@ export function AccessApprovalPanel({
 
   if (isDemo) {
     return (
-      <section className="bg-white border border-[#dde5df] rounded-xl p-5 lg:col-span-12">
-        <h3 className="text-base font-bold text-[#14211a]">মোবাইল নাম্বার / ইমেইল পাসওয়ার্ড অনুমোদন</h3>
-        <p className="text-sm text-[#4a5d52] mt-1">
+      <section className="bg-white border border-[#dde3ec] rounded-xl p-5 lg:col-span-12">
+        <h3 className="text-base font-bold text-[#111e2e]">মোবাইল নাম্বার / ইমেইল পাসওয়ার্ড অনুমোদন</h3>
+        <p className="text-sm text-[#4e6075] mt-1">
           সদস্য বা পরিচালকগণ নতুন মোবাইল নাম্বার বা ইমেইল পাসওয়ার্ড অ্যাকাউন্ট খুললে আসল গুগল লগইন অবস্থায় এখানে অনুমোদনের তালিকা দেখা যাবে।
         </p>
       </section>
@@ -173,11 +173,11 @@ export function AccessApprovalPanel({
   }
 
   return (
-    <section className="bg-white border border-[#dde5df] rounded-xl overflow-hidden lg:col-span-12">
-      <div className="px-5 py-4 border-b border-[#dde5df] flex flex-wrap items-center justify-between gap-2">
+    <section className="bg-white border border-[#dde3ec] rounded-xl overflow-hidden lg:col-span-12">
+      <div className="px-5 py-4 border-b border-[#dde3ec] flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-base font-bold text-[#14211a]">মোবাইল / ইমেইল পাসওয়ার্ড অ্যাকাউন্ট অনুমোদন</h3>
-          <p className="text-xs text-[#4a5d52] mt-0.5">
+          <h3 className="text-base font-bold text-[#111e2e]">মোবাইল / ইমেইল পাসওয়ার্ড অ্যাকাউন্ট অনুমোদন</h3>
+          <p className="text-xs text-[#4e6075] mt-0.5">
             কেউ মোবাইল নাম্বার বা ইমেইল দিয়ে নতুন অ্যাকাউন্ট খুললে এখানে দেখে এক ক্লিকে নির্দিষ্ট সদস্যের পাসবই বা পরিচালকের দায়িত্ব দিন।
           </p>
         </div>
@@ -185,37 +185,37 @@ export function AccessApprovalPanel({
           type="button"
           onClick={refresh}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#111e2e] hover:bg-[#f4f6f9]"
         >
-          <RefreshCw className={`w-3.5 h-3.5 text-[#0e5a36] ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#0f766e] ${loading ? 'animate-spin' : ''}`} />
           <span>রিফ্রেশ</span>
         </button>
       </div>
 
       {/* Pending Requests */}
-      <div className="p-5 space-y-3 border-b border-[#ebf0ec]">
-        <p className="text-xs font-semibold text-[#35483d]">
+      <div className="p-5 space-y-3 border-b border-[#e8edf3]">
+        <p className="text-xs font-semibold text-[#334155]">
           অপেক্ষমাণ অনুরোধ ({toBnDigits(requests.length)})
         </p>
         {requests.length === 0 ? (
-          <p className="text-sm text-[#5d7065] py-2">এই মুহূর্তে কোনো নতুন লগইন অনুরোধ অপেক্ষমাণ নেই।</p>
+          <p className="text-sm text-[#607387] py-2">এই মুহূর্তে কোনো নতুন লগইন অনুরোধ অপেক্ষমাণ নেই।</p>
         ) : (
-          <ul className="divide-y divide-[#ebf0ec] border border-[#dde5df] rounded-lg">
+          <ul className="divide-y divide-[#e8edf3] border border-[#dde3ec] rounded-lg">
             {requests.map((req) => {
               const type = isAdmin ? roleChoice[req.uid] || 'member' : 'member';
               const busy = busyUid === req.uid;
               return (
                 <li key={req.uid} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="min-w-0 space-y-0.5">
-                    <p className="text-sm font-bold text-[#14211a] flex items-center gap-1.5">
+                    <p className="text-sm font-bold text-[#111e2e] flex items-center gap-1.5">
                       {req.loginType === 'phone' ? (
-                        <Smartphone className="w-3.5 h-3.5 text-[#0e5a36]" />
+                        <Smartphone className="w-3.5 h-3.5 text-[#0f766e]" />
                       ) : (
-                        <Mail className="w-3.5 h-3.5 text-[#0e5a36]" />
+                        <Mail className="w-3.5 h-3.5 text-[#0f766e]" />
                       )}
                       <span>{req.requestedName}</span>
                     </p>
-                    <p className="text-xs text-[#54665c] tabular-nums-bn">
+                    <p className="text-xs text-[#586a7e] tabular-nums-bn">
                       {req.loginType === 'phone' ? toBnDigits(req.loginId) : req.loginId}
                     </p>
                   </div>
@@ -230,7 +230,7 @@ export function AccessApprovalPanel({
                             [req.uid]: e.target.value as 'member' | 'officer',
                           }))
                         }
-                        className="h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold"
+                        className="h-9 px-2.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold"
                       >
                         <option value="member">সদস্য (পাসবই)</option>
                         <option value="officer">পরিচালক</option>
@@ -246,7 +246,7 @@ export function AccessApprovalPanel({
                             [req.uid]: e.target.value as OfficerRole,
                           }))
                         }
-                        className="h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs"
+                        className="h-9 px-2.5 rounded-lg border border-[#cbd5e1] bg-white text-xs"
                       >
                         {OFFICER_ROLES.map((r) => (
                           <option key={r} value={r}>{r}</option>
@@ -261,7 +261,7 @@ export function AccessApprovalPanel({
                             [req.uid]: Number(e.target.value),
                           }))
                         }
-                        className="h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs max-w-[240px]"
+                        className="h-9 px-2.5 rounded-lg border border-[#cbd5e1] bg-white text-xs max-w-[240px]"
                       >
                         <option value={0}>— সদস্য নির্বাচন করুন —</option>
                         {members.map((m) => (
@@ -279,7 +279,7 @@ export function AccessApprovalPanel({
                         (type === 'member' && !(memberChoice[req.uid] ?? findMatchingMemberId(req, members)))
                       }
                       onClick={() => handleApprove(req)}
-                      className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] disabled:opacity-50"
+                      className="inline-flex items-center gap-1 h-9 px-3 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
                       <span>অনুমোদন</span>
@@ -288,7 +288,7 @@ export function AccessApprovalPanel({
                       type="button"
                       disabled={busy}
                       onClick={() => handleReject(req)}
-                      className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-[#e5c2be] bg-white text-xs font-semibold text-[#b42318] hover:bg-[#fef3f2] disabled:opacity-50"
+                      className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-[#e5c2be] bg-white text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2] disabled:opacity-50"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>বাতিল</span>
@@ -303,27 +303,27 @@ export function AccessApprovalPanel({
 
       {/* Approved Accounts */}
       <div className="p-5 space-y-3">
-        <p className="text-xs font-semibold text-[#35483d] flex items-center gap-1.5">
-          <UserCheck className="w-3.5 h-3.5 text-[#0e5a36]" />
+        <p className="text-xs font-semibold text-[#334155] flex items-center gap-1.5">
+          <UserCheck className="w-3.5 h-3.5 text-[#0f766e]" />
           <span>অনুমোদিত মোবাইল / ইমেইল অ্যাকাউন্ট ({toBnDigits(grants.length)})</span>
         </p>
         {grants.length === 0 ? (
-          <p className="text-sm text-[#5d7065] py-1">এখনো কোনো মোবাইল বা ইমেইল পাসওয়ার্ড অ্যাকাউন্ট অনুমোদন করা হয়নি।</p>
+          <p className="text-sm text-[#607387] py-1">এখনো কোনো মোবাইল বা ইমেইল পাসওয়ার্ড অ্যাকাউন্ট অনুমোদন করা হয়নি।</p>
         ) : (
-          <ul className="divide-y divide-[#ebf0ec] border border-[#dde5df] rounded-lg">
+          <ul className="divide-y divide-[#e8edf3] border border-[#dde3ec] rounded-lg">
             {grants.map((g) => {
               const busy = busyUid === g.uid;
               const canManage = isAdmin || g.role === 'member';
               return (
                 <li key={g.uid} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#14211a]">
+                    <p className="text-sm font-bold text-[#111e2e]">
                       {g.displayName}
-                      <span className="font-normal text-[#0e5a36]">
+                      <span className="font-normal text-[#0f766e]">
                         {' '}· {g.role === 'officer' ? g.officerRole || 'পরিচালক' : 'সদস্য পাসবই'}
                       </span>
                     </p>
-                    <p className="text-xs text-[#54665c] tabular-nums-bn">
+                    <p className="text-xs text-[#586a7e] tabular-nums-bn">
                       {g.loginType === 'phone' ? toBnDigits(g.loginId) : g.loginId} · {g.active ? 'সক্রিয়' : 'স্থগিত'}
                     </p>
                   </div>
@@ -333,7 +333,7 @@ export function AccessApprovalPanel({
                         type="button"
                         disabled={busy}
                         onClick={() => handleToggle(g)}
-                        className="px-2.5 py-1 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold hover:bg-[#eef3ef]"
+                        className="px-2.5 py-1 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold hover:bg-[#edf1f6]"
                       >
                         {g.active ? 'স্থগিত' : 'সক্রিয়'}
                       </button>
@@ -342,7 +342,7 @@ export function AccessApprovalPanel({
                         disabled={busy}
                         onClick={() => handleRevoke(g)}
                         aria-label={`${g.displayName} প্রত্যাহার`}
-                        className="p-1.5 rounded-lg text-[#b42318] hover:bg-[#fef3f2]"
+                        className="p-1.5 rounded-lg text-[#b91c1c] hover:bg-[#fef3f2]"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

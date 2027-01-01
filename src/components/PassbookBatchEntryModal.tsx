@@ -33,7 +33,7 @@ import {
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
 
 const NUM_INPUT_CLS =
-  'w-20 sm:w-[88px] h-8 px-2 text-right rounded-lg border text-xs font-semibold tabular-nums-bn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus:ring-2 focus:ring-[#0e5a36]/30 focus:border-[#0e5a36]';
+  'w-20 sm:w-[88px] h-8 px-2 text-right rounded-lg border text-xs font-semibold tabular-nums-bn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus:ring-2 focus:ring-[#0f766e]/30 focus:border-[#0f766e]';
 
 export function PassbookBatchEntryModal({
   state,
@@ -242,22 +242,22 @@ export function PassbookBatchEntryModal({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="w-full max-w-6xl bg-white border border-[#dde5df] rounded-2xl overflow-hidden max-h-[94vh] flex flex-col shadow-xl">
+      <div className="w-full max-w-6xl bg-white border border-[#dde3ec] rounded-2xl overflow-hidden max-h-[94vh] flex flex-col shadow-xl">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 bg-[#093d24] text-white flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3.5 bg-[#0f2744] text-white flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2">
-              <BookOpen className="w-4 h-4 text-[#cfe0d6] shrink-0" />
+              <BookOpen className="w-4 h-4 text-[#bfd1e5] shrink-0" />
               <h3 className="text-base sm:text-lg font-bold truncate">
                 {member.name} (#{toBnDigits(member.code)})
               </h3>
               {ledgerPage && (
-                <span className="text-xs text-[#cfe0d6] tabular-nums-bn">
+                <span className="text-xs text-[#bfd1e5] tabular-nums-bn">
                   · খতিয়ান পৃ. {ledgerPage}
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#cfe0d6] mt-0.5">
+            <p className="text-xs text-[#bfd1e5] mt-0.5">
               একই পাতায় তারিখ অনুযায়ী সব সপ্তাহের সঞ্চয়, ঋণ, আদায় ও জরিমানা একসাথে বসিয়ে সংরক্ষণ করুন।
             </p>
           </div>
@@ -273,17 +273,17 @@ export function PassbookBatchEntryModal({
         </div>
 
         {/* Compact Toolbar */}
-        <div className="px-4 sm:px-5 py-3 bg-[#f4f7f5] border-b border-[#dde5df] flex flex-wrap items-end justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3 bg-[#f4f6f9] border-b border-[#dde3ec] flex flex-wrap items-end justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-end gap-2.5">
             <div>
-              <label htmlFor="pb-end-date" className="block text-[11px] font-semibold text-[#35483d] mb-1">
+              <label htmlFor="pb-end-date" className="block text-[11px] font-semibold text-[#334155] mb-1">
                 কোন শুক্রবার পর্যন্ত দেখাবেন?
               </label>
               <select
                 id="pb-end-date"
                 value={endIso}
                 onChange={(e) => setEndIso(e.target.value)}
-                className="h-9 px-3 rounded-xl border border-[#c8d4cc] bg-white text-xs sm:text-sm font-medium"
+                className="h-9 px-3 rounded-xl border border-[#cbd5e1] bg-white text-xs sm:text-sm font-medium"
               >
                 {endOptions.map((f) => (
                   <option key={f.iso} value={f.iso}>
@@ -296,9 +296,9 @@ export function PassbookBatchEntryModal({
             <button
               type="button"
               onClick={handleFillAllUnpaid}
-              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] whitespace-nowrap"
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-xl border border-[#0f766e] bg-[#eefaf8] text-xs font-semibold text-[#0f2744] hover:bg-[#d9f3ee] whitespace-nowrap"
             >
-              <CheckCheck className="w-4 h-4 text-[#0e5a36]" />
+              <CheckCheck className="w-4 h-4 text-[#0f766e]" />
               <span>সব বাকিতে নির্ধারিত সঞ্চয় বসান</span>
             </button>
 
@@ -306,7 +306,7 @@ export function PassbookBatchEntryModal({
               <button
                 type="button"
                 onClick={() => setDrafts({})}
-                className="h-9 inline-flex items-center gap-1 px-3 rounded-xl border border-[#e7c5c2] bg-white text-xs font-semibold text-[#9e2a20] hover:bg-[#fef3f2] whitespace-nowrap"
+                className="h-9 inline-flex items-center gap-1 px-3 rounded-xl border border-[#e7c5c2] bg-white text-xs font-semibold text-[#b91c1c] hover:bg-[#fef3f2] whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>রিসেট</span>
@@ -314,7 +314,7 @@ export function PassbookBatchEntryModal({
             )}
           </div>
 
-          <p className="text-[11px] text-[#54665c] tabular-nums-bn">
+          <p className="text-[11px] text-[#586a7e] tabular-nums-bn">
             মোট <strong>{toBnDigits(visibleFridays.length)}টি</strong> সপ্তাহ
             {memberStartIso > state.config.startIso && (
               <span> · যোগদান {formatIsoToBnDate(memberStartIso)} থেকে</span>
@@ -325,9 +325,9 @@ export function PassbookBatchEntryModal({
         {/* Passbook Grid */}
         <div className="flex-1 overflow-auto">
           <table className="w-full text-xs border-collapse">
-            <thead className="sticky top-0 z-10 bg-[#f4f7f5] text-[#35483d] border-b border-[#dde5df]">
+            <thead className="sticky top-0 z-10 bg-[#f4f6f9] text-[#334155] border-b border-[#dde3ec]">
               <tr>
-                <th className="py-2.5 px-2.5 text-left whitespace-nowrap sticky left-0 bg-[#f4f7f5] z-20 border-r border-[#e4ebe6]">
+                <th className="py-2.5 px-2.5 text-left whitespace-nowrap sticky left-0 bg-[#f4f6f9] z-20 border-r border-[#e4ebe6]">
                   সপ্তাহ / তারিখ
                 </th>
                 <th className="py-2.5 px-2 text-center whitespace-nowrap">শেয়ার / নির্ধারিত</th>
@@ -341,7 +341,7 @@ export function PassbookBatchEntryModal({
                 <th className="py-2.5 px-2.5 text-left whitespace-nowrap min-w-[140px]">মন্তব্য / নোট</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#ebf0ec]">
+            <tbody className="divide-y divide-[#e8edf3]">
               {visibleFridays.map((f) => {
                 const existing = memberEntries[f.iso] || null;
                 const draft = getDraft(f.iso);
@@ -349,23 +349,23 @@ export function PassbookBatchEntryModal({
                 const shares = getSharesForWeek(member, f.iso);
                 const due = round2(shares * getSharePriceForWeek(state.config, f.iso));
                 const coveredBy = !existing?.paid && paidMap[f.iso] && paidMap[f.iso] !== 'self' ? paidMap[f.iso] : null;
-                const rowBg = isDirty ? 'bg-[#eef7f1]' : coveredBy ? 'bg-[#f8faf9]' : 'bg-white hover:bg-[#f9fbfa]';
-                const borderCls = isDirty ? 'border-[#0e5a36] bg-white text-[#0e5a36]' : 'border-[#c8d4cc] bg-white text-[#14211a]';
+                const rowBg = isDirty ? 'bg-[#eefaf8]' : coveredBy ? 'bg-[#f8faf9]' : 'bg-white hover:bg-[#f8fafc]';
+                const borderCls = isDirty ? 'border-[#0f766e] bg-white text-[#0f766e]' : 'border-[#cbd5e1] bg-white text-[#111e2e]';
 
                 return (
                   <tr key={f.iso} className={rowBg}>
                     <td className={`py-2 px-2.5 whitespace-nowrap sticky left-0 z-10 border-r border-[#e4ebe6] ${rowBg}`}>
-                      <div className="font-bold text-[#14211a] tabular-nums-bn">
+                      <div className="font-bold text-[#111e2e] tabular-nums-bn">
                         #{formatWeekBnSerial(f.iso, state.config.startIso)} · {f.bnDate}
                       </div>
                       {coveredBy && (
-                        <div className="text-[10px] text-[#0e5a36] font-medium">
+                        <div className="text-[10px] text-[#0f766e] font-medium">
                           {formatIsoToBnDate(coveredBy)} তারিখে কভার
                         </div>
                       )}
                     </td>
-                    <td className="py-2 px-2 text-center whitespace-nowrap tabular-nums-bn text-[#4a5d52]">
-                      <div className="font-semibold text-[#14211a]">{toBnDigits(shares)}টি</div>
+                    <td className="py-2 px-2 text-center whitespace-nowrap tabular-nums-bn text-[#4e6075]">
+                      <div className="font-semibold text-[#111e2e]">{toBnDigits(shares)}টি</div>
                       <div className="text-[10px]">{formatBnMoney(due)}</div>
                     </td>
                     <td className="py-2 px-2 text-center">
@@ -376,8 +376,8 @@ export function PassbookBatchEntryModal({
                         onClick={() => handleTogglePaid(f.iso, due)}
                         className={`w-7 h-7 rounded-lg border-2 inline-flex items-center justify-center transition-colors ${
                           draft.paid
-                            ? 'bg-[#0e5a36] border-[#0e5a36] text-white'
-                            : 'bg-white border-[#9cb0a3] text-transparent hover:border-[#0e5a36]'
+                            ? 'bg-[#0f766e] border-[#0f766e] text-white'
+                            : 'bg-white border-[#9cb0a3] text-transparent hover:border-[#0f766e]'
                         }`}
                       >
                         <Check className="w-4 h-4 stroke-[3]" />
@@ -470,7 +470,7 @@ export function PassbookBatchEntryModal({
                         placeholder="ঐচ্ছিক বিবরণ"
                         aria-label={`${f.bnDate} মন্তব্য`}
                         onChange={(e) => updateField(f.iso, { note: e.target.value })}
-                        className={`w-full min-w-[140px] h-8 px-2 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-[#0e5a36]/30 focus:border-[#0e5a36] ${borderCls}`}
+                        className={`w-full min-w-[140px] h-8 px-2 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-[#0f766e]/30 focus:border-[#0f766e] ${borderCls}`}
                       />
                     </td>
                   </tr>
@@ -481,16 +481,16 @@ export function PassbookBatchEntryModal({
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-4 sm:px-5 py-3 bg-[#f4f7f5] border-t border-[#dde5df] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="text-xs sm:text-sm text-[#14211a] tabular-nums-bn">
+        <div className="px-4 sm:px-5 py-3 bg-[#f4f6f9] border-t border-[#dde3ec] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="text-xs sm:text-sm text-[#111e2e] tabular-nums-bn">
             {dirtyItems.length === 0 ? (
-              <span className="text-[#5d7065]">
+              <span className="text-[#607387]">
                 যেই সপ্তাহের তথ্য বসাতে চান সরাসরি সেই সারিতে লিখুন।
               </span>
             ) : (
               <span>
-                পরিবর্তিত: <strong className="text-[#0e5a36]">{toBnDigits(dirtyItems.length)} সপ্তাহ</strong>
-                {dirtyTotals.savings > 0 && <> · সঞ্চয়: <strong className="text-[#0e5a36]">{formatBnMoney(dirtyTotals.savings)}</strong></>}
+                পরিবর্তিত: <strong className="text-[#0f766e]">{toBnDigits(dirtyItems.length)} সপ্তাহ</strong>
+                {dirtyTotals.savings > 0 && <> · সঞ্চয়: <strong className="text-[#0f766e]">{formatBnMoney(dirtyTotals.savings)}</strong></>}
                 {dirtyTotals.loanOut > 0 && <> · ঋণ: <strong>{formatBnMoney(dirtyTotals.loanOut)}</strong></>}
                 {dirtyTotals.loanIn > 0 && <> · ঋণ আদায়: <strong>{formatBnMoney(dirtyTotals.loanIn)}</strong></>}
                 {dirtyTotals.fine > 0 && <> · জরিমানা: <strong>{formatBnMoney(dirtyTotals.fine)}</strong></>}
@@ -503,7 +503,7 @@ export function PassbookBatchEntryModal({
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="px-3.5 h-9 rounded-xl border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#eef3ef]"
+              className="px-3.5 h-9 rounded-xl border border-[#cbd5e1] bg-white text-xs font-semibold text-[#111e2e] hover:bg-[#edf1f6]"
             >
               বাতিল
             </button>
@@ -511,7 +511,7 @@ export function PassbookBatchEntryModal({
               type="button"
               disabled={saving || dirtyItems.length === 0}
               onClick={() => void handleSave(false)}
-              className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
               <span>
@@ -528,7 +528,7 @@ export function PassbookBatchEntryModal({
                 disabled={saving}
                 onClick={() => void handleSave(true)}
                 title={nextMemberLabel ? `পরের সদস্য: ${nextMemberLabel}` : 'পরের সদস্য'}
-                className="inline-flex items-center gap-1 px-3.5 h-9 rounded-xl border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-3.5 h-9 rounded-xl border border-[#0f766e] bg-[#eefaf8] text-xs font-semibold text-[#0f2744] hover:bg-[#d9f3ee] disabled:opacity-50 whitespace-nowrap"
               >
                 <span>{dirtyItems.length > 0 ? 'সংরক্ষণ ও পরের সদস্য' : 'পরের সদস্য'}</span>
                 <ChevronRight className="w-4 h-4" />
