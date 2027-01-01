@@ -11,6 +11,7 @@ import {
   CheckCheck,
   X,
   RotateCcw,
+  Layers,
 } from 'lucide-react';
 import {
   MemberRecord,
@@ -39,6 +40,7 @@ import {
 } from '../domain/samityMath';
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
 import { ConfirmOptions } from './ConfirmDialog';
+import { BulkShareManagerModal } from './BulkShareManagerModal';
 
 type CollectionFilter = 'all' | 'unpaid' | 'paid' | 'arrears';
 
@@ -65,6 +67,7 @@ export function CollectionView({
   onSaveEntry,
   onDeleteEntry,
   onBatchSaveEntries,
+  onBatchSaveShareChanges,
   onRequestConfirm,
   onNotify,
 }: {
@@ -76,6 +79,12 @@ export function CollectionView({
   onDeleteEntry: (member: MemberRecord, iso: string) => Promise<boolean>;
   onBatchSaveEntries: (
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[],
+    auditAction: string,
+    auditDetail: string
+  ) => Promise<boolean>;
+  onBatchSaveShareChanges: (
+    memberUpdates: MemberRecord[],
+    entryUpdates: { member: MemberRecord; entry: WeeklyEntryRecord }[],
     auditAction: string,
     auditDetail: string
   ) => Promise<boolean>;
@@ -112,6 +121,7 @@ export function CollectionView({
     label: string;
     items: { member: MemberRecord; entry: WeeklyEntryRecord }[];
   } | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   const activeFridays = useMemo(
     () => ALL_FRIDAYS.filter((f) => f.iso >= state.config.startIso),
@@ -427,18 +437,28 @@ export function CollectionView({
         <div>
           <h2 className="text-2xl font-bold text-[#14211a]">সাপ্তাহিক আদায়</h2>
           <p className="text-sm text-[#4a5d52] mt-0.5">
-            একজন সদস্যে টিক দিলে কেবল সেই সদস্যের এই শুক্রবারই আদায় হবে — পূর্বের বকেয়া ও জরিমানা আলাদাভাবে নিয়ন্ত্রণ করুন।
+            টিক দিলেই শুধু এই শুক্রবারের আদায় হবে। শেয়ার বদলাতে পাশের বাটন চাপুন।
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleBulkMarkPaid}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#eef3ef] transition-colors whitespace-nowrap"
-        >
-          <CheckCheck className="w-4 h-4 text-[#0e5a36]" />
-          <span>বাকি সবাই আদায় (ঐচ্ছিক)</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowShareModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] transition-colors whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4 text-[#0e5a36]" />
+            <span>শেয়ার বদল</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleBulkMarkPaid}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#eef3ef] transition-colors whitespace-nowrap"
+          >
+            <CheckCheck className="w-4 h-4 text-[#0e5a36]" />
+            <span>বাকি সবাই আদায়</span>
+          </button>
+        </div>
       </div>
 
       {/* Undo Strip */}
@@ -1126,6 +1146,18 @@ export function CollectionView({
             </div>
           </form>
         </div>
+      )}
+
+      {showShareModal && (
+        <BulkShareManagerModal
+          state={state}
+          initialFridayIso={selectedFridayIso}
+          collectorName={collectorName}
+          onBatchSaveShareChanges={onBatchSaveShareChanges}
+          onRequestConfirm={onRequestConfirm}
+          onNotify={onNotify}
+          onClose={() => setShowShareModal(false)}
+        />
       )}
     </div>
   );

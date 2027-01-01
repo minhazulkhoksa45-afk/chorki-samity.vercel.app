@@ -864,6 +864,55 @@ export async function batchSaveWeeklyEntries(
   }
 }
 
+/**
+ * Atomically update one or more members' shareHistory/currentShares together with
+ * any associated catch-up or reverted weekly entry docs in a single chunked writeBatch.
+ * Guarantees members and their Friday ledger entries never drift out of sync.
+ */
+export async function batchSaveShareChangesToFirestore(
+  memberUpdates: MemberRecord[],
+  entryUpdates: { memberIdNum: number; entry: WeeklyEntryRecord }[]
+): Promise<void> {
+  const uid = requireUid();
+  type Op =
+    | { kind: 'member'; member: MemberRecord }
+    | { kind: 'entry'; memberIdNum: number; entry: WeeklyEntryRecord };
+  const ops: Op[] = [
+    ...memberUpdates.map((member): Op => ({ kind: 'member', member })),
+    ...entryUpdates.map((e): Op => ({ kind: 'entry', memberIdNum: e.memberIdNum, entry: e.entry })),
+  ];
+  if (ops.length === 0) return;
+
+  const CHUNK = 320;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const slice = ops.slice(i, i + CHUNK);
+    const batch = writeBatch(db);
+    for (const op of slice) {
+      if (op.kind === 'member') {
+        const m = op.member;
+        const mid = memberDocId(m.id);
+        batch.update(doc(db, 'members', mid), {
+          currentShares: Math.max(1, Math.min(SCHEMA_LIMITS.MAX_SHARES_HARD, Math.round(m.currentShares))),
+          shareHistory: sanitizeShareHistory(m),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const ref = doc(db, 'members', memberDocId(op.memberIdNum), 'entries', op.entry.iso);
+        if (isWeeklyEntryEmpty(op.entry)) {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, sanitizeWeeklyEntryPayload(op.entry, uid));
+        }
+      }
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'members (bulk share update)');
+    }
+  }
+}
+
 export async function upsertCashEntryDoc(entry: CashEntryRecord, isUpdate: boolean): Promise<void> {
   const uid = requireUid();
   const ref = doc(db, 'expenses', entry.id);

@@ -12,6 +12,9 @@ import {
   Plus,
   X,
   Upload,
+  Layers,
+  Minus,
+  AlertCircle,
 } from 'lucide-react';
 import {
   DEFAULT_SAMITY_ADDRESS,
@@ -28,6 +31,7 @@ import {
   computeMemberBalances,
   computeMemberLedger,
   computeShareChangeCatchUp,
+  computeShareHistoryDeletePreview,
   formatBnMoney,
   formatIsoToBnDate,
   formatWeekBnSerial,
@@ -35,6 +39,7 @@ import {
   getLatestShares,
   getSharesForWeek,
   getSharePriceForWeek,
+  getSmartCatchUpFromIso,
   getVisibleFridayOptions,
   isValidEmail,
   memberDocId,
@@ -49,6 +54,7 @@ import {
 } from '../domain/samityMath';
 import { getMemberLedgerPage } from '../domain/chorkiMembers';
 import { ConfirmOptions } from './ConfirmDialog';
+import { BulkShareManagerModal } from './BulkShareManagerModal';
 
 type MemberFilter = 'active' | 'inactive' | 'all';
 
@@ -62,6 +68,7 @@ export function MembersView({
   onSaveMember,
   onDeleteMember,
   onBulkAddMembers,
+  onBatchSaveShareChanges,
   onSaveEntry,
   onRequestConfirm,
   onNotify,
@@ -75,6 +82,12 @@ export function MembersView({
   onSaveMember: (member: MemberRecord, isUpdate: boolean, prevLinkedEmail: string, auditAction: string, auditDetail: string) => Promise<boolean>;
   onDeleteMember: (member: MemberRecord) => Promise<boolean>;
   onBulkAddMembers: (members: MemberRecord[]) => Promise<boolean>;
+  onBatchSaveShareChanges: (
+    memberUpdates: MemberRecord[],
+    entryUpdates: { member: MemberRecord; entry: WeeklyEntryRecord }[],
+    auditAction: string,
+    auditDetail: string
+  ) => Promise<boolean>;
   onSaveEntry: (member: MemberRecord, entry: WeeklyEntryRecord, auditAction: string, auditDetail: string) => Promise<boolean>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
@@ -108,7 +121,16 @@ export function MembersView({
   const [editingMember, setEditingMember] = useState<MemberRecord | null>(null);
   const [showAddModal, setShowAddModal] = useState(initialAddModalOpen);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showBulkShareModal, setShowBulkShareModal] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  const [pendingShareDelete, setPendingShareDelete] = useState<{
+    member: MemberRecord;
+    target: ShareHistoryEntry;
+    entrySavings: number;
+    revertedDue: number;
+    coversCount: number;
+    revertedEntry: WeeklyEntryRecord;
+  } | null>(null);
 
   // Quick weekly entry edit modal directly inside passbook
   const [passbookEditIso, setPassbookEditIso] = useState<string | null>(null);
@@ -128,11 +150,12 @@ export function MembersView({
   const [shareChangeDate, setShareChangeDate] = useState(selectedFridayIso || state.config.startIso);
   const [shareChangeCount, setShareChangeCount] = useState('2');
   const [shareChangeNote, setShareChangeNote] = useState('');
-  const [recordCatchUp, setRecordCatchUp] = useState(false);
+  const [recordCatchUp, setRecordCatchUp] = useState(true);
   const [catchUpFromIso, setCatchUpFromIso] = useState(state.config.startIso);
   const [catchUpPayIso, setCatchUpPayIso] = useState(selectedFridayIso || state.config.startIso);
   const [catchUpAmountOverride, setCatchUpAmountOverride] = useState<string>('');
   const [catchUpMode, setCatchUpMode] = useState<'replace' | 'add'>('replace');
+  const [catchUpCoverUnpaid, setCatchUpCoverUnpaid] = useState(true);
   const [catchUpNoteOverride, setCatchUpNoteOverride] = useState<string>('');
 
   const [form, setForm] = useState({
@@ -218,8 +241,11 @@ export function MembersView({
     setShareChangeDate(defaultDate);
     setShareChangeCount(String(latest));
     setShareChangeNote('');
-    setRecordCatchUp(false);
-    setCatchUpFromIso(selectedMember.joinedIso || state.config.startIso);
+    setRecordCatchUp(true);
+    setCatchUpCoverUnpaid(true);
+    setCatchUpFromIso(
+      getSmartCatchUpFromIso(selectedMember, defaultDate, state.config.startIso, null)
+    );
     setCatchUpPayIso(defaultDate);
     setCatchUpAmountOverride('');
     setCatchUpMode('replace');
@@ -382,9 +408,53 @@ export function MembersView({
     setShareChangeDate(defaultDate);
     setShareChangeCount(String(getLatestShares(selectedMember.shareHistory, selectedMember.currentShares)));
     setShareChangeNote('');
-    setRecordCatchUp(false);
+    setRecordCatchUp(true);
+    setCatchUpCoverUnpaid(true);
+    setCatchUpFromIso(
+      getSmartCatchUpFromIso(selectedMember, defaultDate, state.config.startIso, null)
+    );
+    setCatchUpPayIso(defaultDate);
     setCatchUpAmountOverride('');
     setCatchUpNoteOverride('');
+  };
+
+  const executeShareHistoryDelete = async (
+    member: MemberRecord,
+    target: ShareHistoryEntry,
+    alsoRevertEntry: WeeklyEntryRecord | null
+  ) => {
+    let updatedHistory: ShareHistoryEntry[];
+    try {
+      updatedHistory = removeShareHistoryEntry(member, target.effectiveFrom);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'মুছতে সমস্যা হয়েছে।', 'err');
+      return;
+    }
+    const nextLatest = getLatestShares(updatedHistory, member.currentShares);
+    const updatedMember: MemberRecord = {
+      ...member,
+      shareHistory: updatedHistory,
+      currentShares: nextLatest,
+    };
+    const entryUpdates = alsoRevertEntry
+      ? [{ member: updatedMember, entry: alsoRevertEntry }]
+      : [];
+    const ok = await onBatchSaveShareChanges(
+      [updatedMember],
+      entryUpdates,
+      'শেয়ার ইতিহাস মুছা',
+      `${member.name} — ${formatIsoToBnDate(target.effectiveFrom)} (${toBnDigits(target.shares)} শেয়ার)${alsoRevertEntry ? ' ও সমন্বয় জমা পূর্বাবস্থায় ফেরানো হয়েছে' : ''}`
+    );
+    if (!ok) return;
+    if (editingHistoryIso === target.effectiveFrom) {
+      cancelEditShareHistory();
+    }
+    setPendingShareDelete(null);
+    onNotify(
+      alsoRevertEntry
+        ? `${formatIsoToBnDate(target.effectiveFrom)} তারিখের শেয়ার রেকর্ড ও ওই দিনের জমা দুটোই পূর্বাবস্থায় ফেরানো হয়েছে।`
+        : `${formatIsoToBnDate(target.effectiveFrom)} তারিখের শেয়ার রেকর্ডটি মুছে ফেলা হয়েছে।`
+    );
   };
 
   const handleDeleteShareHistory = (member: MemberRecord, target: ShareHistoryEntry) => {
@@ -393,32 +463,31 @@ export function MembersView({
       onNotify('অন্তত একটি প্রাথমিক শেয়ার এন্ট্রি অবশ্যই থাকতে হবে। চাইলে "সম্পাদনা" করে পরিবর্তন করুন।', 'info');
       return;
     }
+    const memberEntries = state.entriesByMember[memberDocId(member.id)] || {};
+    const impact = computeShareHistoryDeletePreview(
+      member,
+      memberEntries,
+      state.config,
+      target.effectiveFrom
+    );
+    if (impact.hasEntryOnDate && impact.looksLikeShareAdjustment && impact.revertedEntry) {
+      setPendingShareDelete({
+        member,
+        target,
+        entrySavings: impact.entrySavings,
+        revertedDue: impact.revertedDue,
+        coversCount: impact.coversCount,
+        revertedEntry: impact.revertedEntry,
+      });
+      return;
+    }
     onRequestConfirm({
       title: 'ভুল শেয়ার পরিবর্তনটি মুছবেন?',
       description: `${member.name}-এর ${formatIsoToBnDate(target.effectiveFrom)} তারিখের "${toBnDigits(target.shares)}টি শেয়ার" রেকর্ডটি মুছে ফেলা হবে। এতে ওই তারিখের পরবর্তী সপ্তাহগুলোর নির্ধারিত সঞ্চয় আগের শেয়ার সংখ্যা অনুযায়ী হিসাব হবে।`,
       confirmLabel: 'হ্যাঁ, মুছুন',
       danger: true,
       onConfirm: async () => {
-        let updatedHistory: ShareHistoryEntry[];
-        try {
-          updatedHistory = removeShareHistoryEntry(member, target.effectiveFrom);
-        } catch (err) {
-          onNotify(err instanceof Error ? err.message : 'মুছতে সমস্যা হয়েছে।', 'err');
-          return;
-        }
-        const nextLatest = getLatestShares(updatedHistory, member.currentShares);
-        const ok = await onSaveMember(
-          { ...member, shareHistory: updatedHistory, currentShares: nextLatest },
-          true,
-          member.linkedEmail || '',
-          'শেয়ার ইতিহাস মুছা',
-          `${member.name} — ${formatIsoToBnDate(target.effectiveFrom)} (${toBnDigits(target.shares)} শেয়ার) মুছে ফেলা হয়েছে`
-        );
-        if (!ok) return;
-        if (editingHistoryIso === target.effectiveFrom) {
-          cancelEditShareHistory();
-        }
-        onNotify(`${formatIsoToBnDate(target.effectiveFrom)} তারিখের শেয়ার রেকর্ডটি মুছে ফেলা হয়েছে।`);
+        await executeShareHistoryDelete(member, target, null);
       },
     });
   };
@@ -460,16 +529,10 @@ export function MembersView({
     };
 
     const actionTitle = editingHistoryIso ? 'শেয়ার ইতিহাস সংশোধন' : 'শেয়ার পরিবর্তন';
-    const memberSaved = await onSaveMember(
-      updatedMember,
-      true,
-      selectedMember.linkedEmail || '',
-      actionTitle,
-      `${selectedMember.name} — ${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার`
-    );
-    if (!memberSaved) return;
+    const entryUpdates: { member: MemberRecord; entry: WeeklyEntryRecord }[] = [];
+    let savedAmountForToast = 0;
 
-    // Optional: simultaneously record catch-up savings on the chosen Friday
+    // Atomic: bundle shareHistory change AND catch-up savings entry in ONE batch write
     if (recordCatchUp && newShares > prevSharesForCatchUp) {
       const calc = computeShareChangeCatchUp(
         updatedMember,
@@ -480,16 +543,27 @@ export function MembersView({
         prevSharesForCatchUp,
         newShares
       );
+      const useFullArrears = catchUpCoverUnpaid && calc.unpaidPastWeeksCount > 0;
+      const defaultSuggested = useFullArrears
+        ? calc.suggestedFullArrearsTotal
+        : calc.suggestedTotalWithNewRate;
       const rawOverride = catchUpAmountOverride.trim();
       const chosenAmount =
-        rawOverride !== '' ? clampNonNeg(rawOverride) : calc.suggestedTotalWithNewRate;
+        rawOverride !== '' ? clampNonNeg(rawOverride) : defaultSuggested;
       const prevEntry = memberEntries[catchUpPayIso] || blankWeeklyEntry(catchUpPayIso);
       const nextSavings =
         catchUpMode === 'add' && prevEntry.savings > 0
           ? round2(prevEntry.savings + chosenAmount)
           : chosenAmount;
-      const defaultNote =
-        calc.pastWeeksCount > 0
+      savedAmountForToast = nextSavings;
+
+      const mergedCovers = useFullArrears
+        ? Array.from(new Set([...(prevEntry.covers || []), ...calc.unpaidPastIsos])).slice(0, 60)
+        : prevEntry.covers || [];
+
+      const defaultNote = useFullArrears
+        ? `শেয়ার ${toBnDigits(prevSharesForCatchUp)}→${toBnDigits(newShares)} (+${toBnDigits(calc.extraShares)}): পূর্বের ${toBnDigits(calc.unpaidPastWeeksCount)} বকেয়াসহ সমন্বয় ${formatBnMoney(calc.pastShortfallTotal)} + ${formatIsoToBnDate(catchUpPayIso)} সঞ্চয়`
+        : calc.pastWeeksCount > 0
           ? `শেয়ার ${toBnDigits(prevSharesForCatchUp)}→${toBnDigits(newShares)} (+${toBnDigits(calc.extraShares)}): পূর্বের ${toBnDigits(calc.pastWeeksCount)} সপ্তাহের পার্থক্য ${formatBnMoney(calc.catchUpTotal)} + ${formatIsoToBnDate(catchUpPayIso)} সঞ্চয়`
           : `শেয়ার ${toBnDigits(prevSharesForCatchUp)}→${toBnDigits(newShares)} (+${toBnDigits(calc.extraShares)})`;
       const finalNote = (catchUpNoteOverride.trim() || defaultNote).slice(0, 240);
@@ -498,39 +572,42 @@ export function MembersView({
           ? `${prevEntry.note} | ${finalNote}`.slice(0, 240)
           : finalNote;
 
-      const entrySaved = await onSaveEntry(
-        updatedMember,
-        {
+      entryUpdates.push({
+        member: updatedMember,
+        entry: {
           ...prevEntry,
           iso: catchUpPayIso,
           savings: nextSavings,
           paid: true,
+          covers: mergedCovers,
           collector: collectorName,
           note: mergedNote,
         },
-        'শেয়ার সমন্বয় জমা',
-        `${selectedMember.name} — ${formatIsoToBnDate(catchUpPayIso)}: ${formatBnMoney(nextSavings)} (${finalNote})`
-      );
-      if (!entrySaved) {
-        onNotify(
-          'শেয়ার সংখ্যা সংরক্ষিত হয়েছে, কিন্তু সমন্বয় জমা এন্ট্রি সংরক্ষণ হয়নি। সাপ্তাহিক আদায় থেকে পুনরায় চেষ্টা করুন।',
-          'err'
-        );
-        return;
-      }
-      setEditingHistoryIso(null);
-      setShareChangeNote('');
+      });
+    }
+
+    const savedOk = await onBatchSaveShareChanges(
+      [updatedMember],
+      entryUpdates,
+      actionTitle,
+      entryUpdates.length > 0
+        ? `${selectedMember.name} — ${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার ও ${formatIsoToBnDate(catchUpPayIso)}: ${formatBnMoney(savedAmountForToast)}`
+        : `${selectedMember.name} — ${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার`
+    );
+    if (!savedOk) return;
+
+    setEditingHistoryIso(null);
+    setShareChangeNote('');
+    if (entryUpdates.length > 0) {
       setRecordCatchUp(false);
       setCatchUpAmountOverride('');
       setCatchUpNoteOverride('');
       onNotify(
-        `${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার ও ${formatIsoToBnDate(catchUpPayIso)} তারিখে ${formatBnMoney(nextSavings)} জমা সংরক্ষিত হয়েছে।`
+        `${formatIsoToBnDate(shareChangeDate)} থেকে ${toBnDigits(newShares)}টি শেয়ার ও ${formatIsoToBnDate(catchUpPayIso)} তারিখে ${formatBnMoney(savedAmountForToast)} জমা একসাথে সংরক্ষিত হয়েছে।`
       );
       return;
     }
 
-    setEditingHistoryIso(null);
-    setShareChangeNote('');
     onNotify(
       editingHistoryIso
         ? `${formatIsoToBnDate(shareChangeDate)} তারিখের শেয়ার তথ্য সংশোধিত হয়েছে।`
@@ -714,9 +791,9 @@ export function MembersView({
         <section className="bg-white border border-[#dde5df] rounded-xl p-5 space-y-4 no-print">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-[#14211a]">শেয়ার পরিবর্তন, সংশোধন ও সমন্বয়</h3>
+              <h3 className="text-base font-bold text-[#14211a]">শেয়ার পরিবর্তন</h3>
               <p className="text-xs text-[#4a5d52] mt-0.5">
-                ভুল করে শেয়ার বদলে গেলে নিচের তালিকা থেকে <strong>সম্পাদনা</strong> বা <strong>মুছুন</strong> করুন। শেয়ার বাড়ালে পূর্বের সপ্তাহের পার্থক্য একসাথে জমাও রেকর্ড করা যাবে।
+                ভুল হলে <strong>সম্পাদনা</strong> বা <strong>মুছুন</strong> করুন। শেয়ার বাড়ালে বকেয়া সহ একসাথে হিসাব হবে।
               </p>
             </div>
           </div>
@@ -786,9 +863,9 @@ export function MembersView({
             })}
           </ul>
 
-          <form onSubmit={handleSaveShareChange} className="space-y-3.5">
+          <form onSubmit={handleSaveShareChange} className="space-y-4 pt-1">
             {editingHistoryIso && (
-              <div className="bg-[#eef6f1] border border-[#b9d9c6] rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#093d24]">
+              <div className="bg-[#eef6f1] border border-[#b9d9c6] rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#093d24]">
                 <span>
                   <strong>সম্পাদনা করছেন:</strong> {formatIsoToBnDate(editingHistoryIso)} তারিখের শেয়ার রেকর্ড
                 </span>
@@ -797,15 +874,15 @@ export function MembersView({
                   onClick={cancelEditShareHistory}
                   className="font-semibold underline hover:text-[#0e5a36]"
                 >
-                  বাতিল করুন
+                  বাতিল
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-5">
                 <label htmlFor="share-from" className="block text-xs font-semibold text-[#35483d] mb-1">
-                  কার্যকর হওয়ার শুক্রবার
+                  কোন শুক্রবার থেকে বদলাবে?
                 </label>
                 <select
                   id="share-from"
@@ -813,233 +890,164 @@ export function MembersView({
                   onChange={(e) => {
                     const nextIso = e.target.value;
                     setShareChangeDate(nextIso);
-                    if (!editingHistoryIso) setCatchUpPayIso(nextIso);
+                    if (!editingHistoryIso) {
+                      setCatchUpPayIso(nextIso);
+                      setCatchUpFromIso(
+                        getSmartCatchUpFromIso(selectedMember, nextIso, state.config.startIso, editingHistoryIso)
+                      );
+                      setCatchUpAmountOverride('');
+                    }
                   }}
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm font-medium"
                 >
                   {getVisibleFridayOptions(state.config.startIso, shareChangeDate, 52).map((f) => (
                     <option key={f.iso} value={f.iso}>
-                      #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
+                      সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="sm:col-span-2">
-                <label htmlFor="share-count" className="block text-xs font-semibold text-[#35483d] mb-1">
-                  নতুন শেয়ার
-                </label>
-                <input
-                  id="share-count"
-                  type="number"
-                  min={1}
-                  max={state.config.maxShares}
-                  value={shareChangeCount}
-                  onChange={(e) => {
-                    setShareChangeCount(e.target.value);
-                    setCatchUpAmountOverride('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm tabular-nums-bn"
-                />
-              </div>
-
               <div className="sm:col-span-4">
-                <label htmlFor="share-note" className="block text-xs font-semibold text-[#35483d] mb-1">
-                  কারণ / নোট
+                <label htmlFor="share-count" className="block text-xs font-semibold text-[#35483d] mb-1">
+                  নতুন শেয়ার সংখ্যা
                 </label>
-                <input
-                  id="share-note"
-                  type="text"
-                  maxLength={120}
-                  value={shareChangeNote}
-                  onChange={(e) => setShareChangeNote(e.target.value)}
-                  placeholder="যেমন: সদস্যের অনুরোধে শেয়ার বৃদ্ধি"
-                  className="w-full h-10 px-3 rounded-lg border border-[#c8d4cc] text-sm"
-                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="শেয়ার কমান"
+                    onClick={() => {
+                      const cur = clampShares(shareChangeCount, state.config.maxShares);
+                      setShareChangeCount(String(Math.max(1, cur - 1)));
+                      setCatchUpAmountOverride('');
+                    }}
+                    className="w-10 h-10 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] inline-flex items-center justify-center shrink-0"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <input
+                    id="share-count"
+                    type="number"
+                    min={1}
+                    max={state.config.maxShares}
+                    value={shareChangeCount}
+                    onChange={(e) => {
+                      setShareChangeCount(e.target.value);
+                      setCatchUpAmountOverride('');
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] text-center text-base font-bold text-[#0e5a36] tabular-nums-bn"
+                  />
+                  <button
+                    type="button"
+                    aria-label="শেয়ার বাড়ান"
+                    onClick={() => {
+                      const cur = clampShares(shareChangeCount, state.config.maxShares);
+                      setShareChangeCount(String(Math.min(state.config.maxShares, cur + 1)));
+                      setCatchUpAmountOverride('');
+                    }}
+                    className="w-10 h-10 rounded-xl bg-[#0e5a36] text-white hover:bg-[#093d24] inline-flex items-center justify-center shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-3">
                 <button
                   type="submit"
-                  className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-[#0e5a36] text-white text-xs font-semibold hover:bg-[#093d24] whitespace-nowrap"
+                  className="w-full h-10 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0e5a36] text-white text-sm font-semibold hover:bg-[#093d24] whitespace-nowrap"
                 >
-                  {editingHistoryIso ? <Edit3 className="w-3.5 h-3.5" /> : <Plus className="w-4 h-4" />}
-                  <span>{editingHistoryIso ? 'আপডেট করুন' : 'যোগ করুন'}</span>
+                  {editingHistoryIso ? <Edit3 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                  <span>{editingHistoryIso ? 'আপডেট' : 'সংরক্ষণ করুন'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Optional Catch-Up / Difference Payment Calculator when increasing shares */}
+            {/* Ultra-Simple 2-Choice Mode when increasing shares */}
             {isShareIncrease && catchUpCalc && (
-              <div className="border border-[#d9e5dc] bg-[#f7faf8] rounded-xl p-4 space-y-3">
-                <label className="flex items-start gap-2.5 text-sm font-semibold text-[#14211a] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={recordCatchUp}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setRecordCatchUp(next);
-                      if (next) {
-                        setCatchUpFromIso(selectedMember.joinedIso || state.config.startIso);
-                        setCatchUpPayIso(shareChangeDate);
-                        setCatchUpAmountOverride('');
-                        setCatchUpNoteOverride('');
-                      }
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordCatchUp(true);
+                      setCatchUpCoverUnpaid(true);
+                      setCatchUpMode('replace');
+                      setCatchUpPayIso(shareChangeDate);
+                      setCatchUpFromIso(
+                        getSmartCatchUpFromIso(selectedMember, shareChangeDate, state.config.startIso, editingHistoryIso)
+                      );
+                      setCatchUpAmountOverride('');
                     }}
-                    className="w-4 h-4 mt-0.5 accent-[#0e5a36]"
-                  />
-                  <span>
-                    নতুন +{toBnDigits(catchUpCalc.extraShares)}টি শেয়ারের পূর্বের সপ্তাহগুলোর টাকা একসাথে এই তারিখে জমা রেকর্ড করুন
-                  </span>
-                </label>
+                    className={`text-left p-3.5 rounded-xl border transition-colors ${
+                      recordCatchUp
+                        ? 'bg-[#eef7f1] border-[#0e5a36] text-[#093d24]'
+                        : 'bg-white border-[#dde5df] text-[#35483d] hover:bg-[#f7faf8]'
+                    }`}
+                  >
+                    <p className="text-sm font-bold">বকেয়া সহ সমন্বয়</p>
+                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4a5d52]">
+                      আগের জমা {formatBnMoney(catchUpCalc.alreadyPaidPastSavings)} · আজ দেবেন{' '}
+                      <strong className="text-[#0e5a36]">{formatBnMoney(catchUpCalc.suggestedFullArrearsTotal)}</strong>
+                    </p>
+                    {catchUpCalc.unpaidPastWeeksCount > 0 && (
+                      <p className="text-[11px] text-[#8a5700] mt-1 inline-flex items-center gap-1">
+                        <AlertCircle className="w-3 h-3 shrink-0" />
+                        <span>{toBnDigits(catchUpCalc.unpaidPastWeeksCount)} সপ্তাহ বকেয়া অটো ক্লিয়ার হবে</span>
+                      </p>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordCatchUp(false);
+                      setCatchUpAmountOverride('');
+                    }}
+                    className={`text-left p-3.5 rounded-xl border transition-colors ${
+                      !recordCatchUp
+                        ? 'bg-[#eef7f1] border-[#0e5a36] text-[#093d24]'
+                        : 'bg-white border-[#dde5df] text-[#35483d] hover:bg-[#f7faf8]'
+                    }`}
+                  >
+                    <p className="text-sm font-bold">শুধু আজ থেকে নতুন হার</p>
+                    <p className="text-xs mt-0.5 tabular-nums-bn text-[#4a5d52]">
+                      আগের সপ্তাহগুলো আগের মতোই থাকবে · এখন থেকে {formatBnMoney(catchUpCalc.paymentWeekNewDue)}/সপ্তাহ
+                    </p>
+                  </button>
+                </div>
 
                 {recordCatchUp && (
-                  <div className="space-y-3 pt-2 border-t border-[#dde5df]">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#35483d] mb-1">
-                          পূর্বের কোন শুক্রবার থেকে হিসাব ধরবেন
-                        </label>
-                        <select
-                          value={catchUpFromIso}
-                          onChange={(e) => {
-                            setCatchUpFromIso(e.target.value);
-                            setCatchUpAmountOverride('');
-                          }}
-                          className="w-full h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs sm:text-sm"
-                        >
-                          {getVisibleFridayOptions(state.config.startIso, catchUpFromIso, 12).map((f) => (
-                            <option key={f.iso} value={f.iso}>
-                              সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-[#35483d] mb-1">
-                          যে শুক্রবারে টাকা জমা হয়েছে
-                        </label>
-                        <select
-                          value={catchUpPayIso}
-                          onChange={(e) => {
-                            setCatchUpPayIso(e.target.value);
-                            setCatchUpAmountOverride('');
-                          }}
-                          className="w-full h-9 px-2.5 rounded-lg border border-[#c8d4cc] bg-white text-xs sm:text-sm"
-                        >
-                          {getVisibleFridayOptions(state.config.startIso, catchUpPayIso, 26).map((f) => (
-                            <option key={f.iso} value={f.iso}>
-                              সপ্তাহ #{formatWeekBnSerial(f.iso, state.config.startIso)} — {f.bnDate}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                  <div className="bg-[#f7faf8] border border-[#d5dfd8] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                        আজ কত টাকা জমা নিলেন (৳)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        value={
+                          catchUpAmountOverride !== ''
+                            ? catchUpAmountOverride
+                            : String(catchUpCalc.suggestedFullArrearsTotal)
+                        }
+                        onChange={(e) => setCatchUpAmountOverride(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-[#0e5a36] bg-white text-base font-bold text-[#0e5a36] tabular-nums-bn"
+                      />
                     </div>
-
-                    <div className="bg-white border border-[#dde5df] rounded-lg p-3 text-xs space-y-1.5 text-[#35483d]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span>
-                          পূর্বের {toBnDigits(catchUpCalc.pastWeeksCount)} সপ্তাহ × +{toBnDigits(catchUpCalc.extraShares)} শেয়ারের পার্থক্য
-                        </span>
-                        <strong className="tabular-nums-bn text-[#14211a]">{formatBnMoney(catchUpCalc.catchUpTotal)}</strong>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span>
-                          {formatIsoToBnDate(catchUpPayIso)} তারিখের আগের {toBnDigits(catchUpCalc.previousShares)} শেয়ারের সঞ্চয়
-                        </span>
-                        <strong className="tabular-nums-bn text-[#14211a]">{formatBnMoney(catchUpCalc.paymentWeekBaseDue)}</strong>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span>
-                          {formatIsoToBnDate(catchUpPayIso)} তারিখের নতুন +{toBnDigits(catchUpCalc.extraShares)} শেয়ারের সঞ্চয়
-                        </span>
-                        <strong className="tabular-nums-bn text-[#14211a]">{formatBnMoney(catchUpCalc.paymentWeekExtraDue)}</strong>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#ebf0ec] text-sm font-bold text-[#0e5a36]">
-                        <span>মোট প্রদেয় (সমন্বয় + নতুন {toBnDigits(catchUpCalc.newShares)} শেয়ার)</span>
-                        <span className="tabular-nums-bn">{formatBnMoney(catchUpCalc.suggestedTotalWithNewRate)}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCatchUpAmountOverride(String(catchUpCalc.suggestedTotalWithNewRate))}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#b9d9c6] bg-white text-xs font-semibold text-[#0e5a36] hover:bg-[#eef6f1]"
-                      >
-                        সম্পূর্ণ {toBnDigits(catchUpCalc.newShares)} শেয়ারসহ ({formatBnMoney(catchUpCalc.suggestedTotalWithNewRate)})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCatchUpAmountOverride(String(catchUpCalc.suggestedTotalWithBaseOnly))}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#c8d4cc] bg-white text-xs font-semibold text-[#14211a] hover:bg-[#f4f7f5]"
-                      >
-                        পূর্বের পার্থক্য + {formatBnMoney(catchUpCalc.paymentWeekBaseDue)} ({formatBnMoney(catchUpCalc.suggestedTotalWithBaseOnly)})
-                      </button>
-                    </div>
-
-                    {catchUpCalc.existingSavingsOnPaymentDay > 0 && (
-                      <div className="bg-[#fcf5e0] border border-[#e6d194] rounded-lg px-3 py-2 text-xs text-[#5c4503] flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          {formatIsoToBnDate(catchUpPayIso)} তারিখে ইতিমধ্যেই{' '}
-                          <strong className="tabular-nums-bn">{formatBnMoney(catchUpCalc.existingSavingsOnPaymentDay)}</strong> জমা আছে।
-                        </span>
-                        <div className="flex items-center gap-3">
-                          <label className="inline-flex items-center gap-1 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="catchup-mode"
-                              checked={catchUpMode === 'replace'}
-                              onChange={() => setCatchUpMode('replace')}
-                              className="accent-[#0e5a36]"
-                            />
-                            <span>মোট অঙ্ক হিসেবে প্রতিস্থাপন</span>
-                          </label>
-                          <label className="inline-flex items-center gap-1 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="catchup-mode"
-                              checked={catchUpMode === 'add'}
-                              onChange={() => setCatchUpMode('add')}
-                              className="accent-[#0e5a36]"
-                            />
-                            <span>আগেরটির সাথে যোগ</span>
-                          </label>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-4">
-                        <label className="block text-xs font-semibold text-[#35483d] mb-1">
-                          {catchUpMode === 'add' ? 'যোগ করার অঙ্ক (৳)' : 'মোট জমা সঞ্চয়ের অঙ্ক (৳)'}
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          step="1"
-                          value={
-                            catchUpAmountOverride !== ''
-                              ? catchUpAmountOverride
-                              : String(catchUpCalc.suggestedTotalWithNewRate)
-                          }
-                          onChange={(e) => setCatchUpAmountOverride(e.target.value)}
-                          className="w-full h-9 px-3 rounded-lg border border-[#c8d4cc] bg-white text-sm font-semibold tabular-nums-bn"
-                        />
-                      </div>
-                      <div className="sm:col-span-8">
-                        <label className="block text-xs font-semibold text-[#35483d] mb-1">
-                          পাসবইয়ের মন্তব্য / বিবরণ
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={240}
-                          value={catchUpNoteOverride}
-                          onChange={(e) => setCatchUpNoteOverride(e.target.value)}
-                          placeholder={`শেয়ার ${toBnDigits(catchUpCalc.previousShares)}→${toBnDigits(catchUpCalc.newShares)} (+${toBnDigits(catchUpCalc.extraShares)}): পূর্বের ${toBnDigits(catchUpCalc.pastWeeksCount)} সপ্তাহের পার্থক্য ${formatBnMoney(catchUpCalc.catchUpTotal)} + ${formatIsoToBnDate(catchUpPayIso)} সঞ্চয়`}
-                          className="w-full h-9 px-3 rounded-lg border border-[#c8d4cc] bg-white text-xs sm:text-sm"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#35483d] mb-1">
+                        নোট (ঐচ্ছিক)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={shareChangeNote}
+                        onChange={(e) => setShareChangeNote(e.target.value)}
+                        placeholder="যেমন: সদস্যের অনুরোধে"
+                        className="w-full h-10 px-3 rounded-xl border border-[#c8d4cc] bg-white text-sm"
+                      />
                     </div>
                   </div>
                 )}
@@ -1278,6 +1286,69 @@ export function MembersView({
             onClose={() => setShowAddModal(false)}
           />
         )}
+        {/* Smart Delete Share History Dialog when linked entry exists */}
+        {pendingShareDelete && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="শেয়ার রেকর্ড ও সমন্বয় জমা মুছুন"
+            className="fixed inset-0 z-[110] bg-black/50 flex items-center justify-center p-4 no-print"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingShareDelete(null);
+            }}
+          >
+            <div className="w-full max-w-md bg-white border border-[#dde5df] rounded-2xl p-5 space-y-4 shadow-xl">
+              <div className="space-y-1.5">
+                <h3 className="text-base font-bold text-[#912018]">
+                  ভুল শেয়ার পরিবর্তন ও সমন্বয় জমা পাওয়া গেছে
+                </h3>
+                <p className="text-sm text-[#35483d] leading-relaxed">
+                  <strong>{pendingShareDelete.member.name}</strong>-এর{' '}
+                  <strong>{formatIsoToBnDate(pendingShareDelete.target.effectiveFrom)}</strong> তারিখের{' '}
+                  <strong>{toBnDigits(pendingShareDelete.target.shares)}টি শেয়ার</strong> রেকর্ডটি মুছলে ওই দিনের জমা এন্ট্রিও ({formatBnMoney(pendingShareDelete.entrySavings)}) মিলছে না।
+                  {pendingShareDelete.coversCount > 0 && (
+                    <span> এতে {toBnDigits(pendingShareDelete.coversCount)}টি পূর্বের বকেয়া কভার করা আছে।</span>
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void executeShareHistoryDelete(
+                      pendingShareDelete.member,
+                      pendingShareDelete.target,
+                      pendingShareDelete.revertedEntry
+                    )
+                  }
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#b42318] hover:bg-[#912018] text-white text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  শেয়ার মুছুন + জমা {formatBnMoney(pendingShareDelete.revertedDue)}-এ ফেরত নিন
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void executeShareHistoryDelete(
+                      pendingShareDelete.member,
+                      pendingShareDelete.target,
+                      null
+                    )
+                  }
+                  className="w-full py-2.5 px-4 rounded-xl border border-[#c8d4cc] bg-white hover:bg-[#f4f7f5] text-[#14211a] text-xs sm:text-sm font-semibold transition-colors"
+                >
+                  শুধু শেয়ার রেকর্ড মুছুন (জমা ঠিক রাখুন)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingShareDelete(null)}
+                  className="w-full py-2 px-4 rounded-xl text-xs font-semibold text-[#54665c] hover:bg-[#f4f7f5]"
+                >
+                  বাতিল
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1288,11 +1359,19 @@ export function MembersView({
         <div>
           <h2 className="text-2xl font-bold text-[#14211a]">সদস্য ও পাসবই</h2>
           <p className="text-sm text-[#4a5d52] mt-0.5">
-            সহজে নতুন সদস্য যোগ, তথ্য সংশোধন, নিষ্ক্রিয়/সক্রিয়, ভবিষ্যৎ শেয়ার পরিবর্তন এবং গ্রাহকের গুগল ইমেইল যুক্ত করুন।
+            সদস্য তালিকা, পাসবই এবং শেয়ার পরিবর্তন এক জায়গা থেকেই সহজে পরিচালনা করুন।
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowBulkShareModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#0e5a36] bg-[#eef7f1] text-xs font-semibold text-[#093d24] hover:bg-[#dfeee5] whitespace-nowrap"
+          >
+            <Layers className="w-4 h-4 text-[#0e5a36]" />
+            <span>একসাথে শেয়ার পরিবর্তন</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowBulkModal(true)}
@@ -1513,6 +1592,18 @@ export function MembersView({
             </div>
           </form>
         </div>
+      )}
+
+      {showBulkShareModal && (
+        <BulkShareManagerModal
+          state={state}
+          initialFridayIso={selectedFridayIso}
+          collectorName={collectorName}
+          onBatchSaveShareChanges={onBatchSaveShareChanges}
+          onRequestConfirm={onRequestConfirm}
+          onNotify={onNotify}
+          onClose={() => setShowBulkShareModal(false)}
+        />
       )}
     </div>
   );

@@ -390,6 +390,31 @@ export function removeShareHistoryEntry(
   return remaining;
 }
 
+/**
+ * Pick the smartest default Friday to start retroactive share catch-up calculations.
+ * If the member already had an earlier share change before `targetIso`, default to that
+ * date (so chained increases 3->4->6 never double-count earlier weeks!).
+ */
+export function getSmartCatchUpFromIso(
+  member: MemberRecord,
+  targetIso: string,
+  configStartIso: string,
+  excludeEffectiveFrom?: string | null
+): string {
+  const minIso =
+    member.joinedIso && isValidIso(member.joinedIso) && member.joinedIso > configStartIso
+      ? member.joinedIso
+      : configStartIso;
+  const priorChanges = sortShareHistory(member.shareHistory || []).filter(
+    (h) => h.effectiveFrom < targetIso && h.effectiveFrom !== excludeEffectiveFrom
+  );
+  if (priorChanges.length > 0) {
+    const latestPrior = priorChanges[priorChanges.length - 1].effectiveFrom;
+    return latestPrior > minIso ? latestPrior : minIso;
+  }
+  return minIso;
+}
+
 export interface ShareCatchUpWeek {
   iso: string;
   bnSerial: string;
@@ -399,7 +424,9 @@ export interface ShareCatchUpWeek {
   newDue: number;
   diffAmount: number;
   recordedSavings: number;
+  shortfallAtNewRate: number;
   isPaid: boolean;
+  coveredByIso: string | null;
 }
 
 export interface ShareChangeCatchUpResult {
@@ -410,21 +437,31 @@ export interface ShareChangeCatchUpResult {
   extraShares: number;
   pastWeeks: ShareCatchUpWeek[];
   pastWeeksCount: number;
-  catchUpTotal: number;
+  unpaidPastWeeksCount: number;
+  unpaidPastIsos: string[];
+  unpaidPastBaseTotal: number;
+  alreadyPaidPastSavings: number;
+  catchUpTotal: number; // pure diff (extraShares * price) across past weeks
+  pastShortfallTotal: number; // includes unpaid base savings + share increase diff
   paymentWeekSharePrice: number;
   paymentWeekBaseDue: number;
   paymentWeekExtraDue: number;
   paymentWeekNewDue: number;
   existingSavingsOnPaymentDay: number;
-  suggestedTotalWithNewRate: number;
-  suggestedTotalWithBaseOnly: number;
+  suggestedTotalWithNewRate: number; // pure diff + payment week new rate
+  suggestedTotalWithBaseOnly: number; // pure diff + payment week old rate
+  suggestedFullArrearsTotal: number; // full shortfall (unpaid past base + diff) + payment week new rate
 }
 
 /**
  * Pure calculator for retroactive share-increase catch-up savings.
+ * Correctly accounts for:
+ *  - Paid past weeks (only extra-share difference is due)
+ *  - Unpaid past weeks (tracks unpaid base + extra difference + unpaidPastIsos for `covers`)
+ *  - Historical share prices per week
  * Example (Fariha): started 20/11/2026 with 5 shares, increases to 8 (+3) and pays on 25/12/2026:
  *   - 5 past weeks (20/11..18/12) x 3 extra shares x 100 = 1,500
- *   - 25/12 base (5 shares x 100) = 500, extra (3 shares x 100) = 300, new week total = 800
+ *   - 25/12 base (5 x 100) = 500, extra (3 x 100) = 300, new week total = 800
  *   - Total with new rate on 25/12 = 2,300 (or base + catch-up = 2,000)
  */
 export function computeShareChangeCatchUp(
@@ -436,13 +473,21 @@ export function computeShareChangeCatchUp(
   previousShares: number,
   newShares: number
 ): ShareChangeCatchUpResult {
-  const safeFrom = fromIso && isValidIso(fromIso) ? fromIso : member.joinedIso || config.startIso;
-  const minIso = member.joinedIso && member.joinedIso > config.startIso ? member.joinedIso : config.startIso;
+  const minIso =
+    member.joinedIso && isValidIso(member.joinedIso) && member.joinedIso > config.startIso
+      ? member.joinedIso
+      : config.startIso;
+  const safeFrom = fromIso && isValidIso(fromIso) ? fromIso : minIso;
   const effectiveFrom = safeFrom > minIso ? safeFrom : minIso;
   const extraShares = Math.round(newShares - previousShares);
+  const paidMap = buildMemberPaidMap(memberEntries);
 
   const pastWeeks: ShareCatchUpWeek[] = [];
+  const unpaidPastIsos: string[] = [];
   let catchUpTotal = 0;
+  let unpaidPastBaseTotal = 0;
+  let alreadyPaidPastSavings = 0;
+  let pastExpectedAtNewRate = 0;
 
   for (const f of ALL_FRIDAYS) {
     if (f.iso < effectiveFrom) continue;
@@ -452,6 +497,21 @@ export function computeShareChangeCatchUp(
     const newDue = round2(newShares * sharePrice);
     const diffAmount = round2(extraShares * sharePrice);
     const entry = memberEntries[f.iso] || null;
+    const recordedSavings = round2(entry?.savings || 0);
+    const isPaidSelf = !!(entry && entry.paid);
+    const coveredByIso =
+      !isPaidSelf && paidMap[f.iso] && paidMap[f.iso] !== 'self' ? paidMap[f.iso] : null;
+    const isPaid = isPaidSelf || !!coveredByIso;
+
+    if (!isPaid) {
+      unpaidPastIsos.push(f.iso);
+      unpaidPastBaseTotal = round2(unpaidPastBaseTotal + previousDue);
+    }
+
+    const shortfallAtNewRate = coveredByIso
+      ? diffAmount
+      : round2(Math.max(0, newDue - recordedSavings));
+
     pastWeeks.push({
       iso: f.iso,
       bnSerial: formatWeekBnSerial(f.iso, config.startIso),
@@ -460,11 +520,26 @@ export function computeShareChangeCatchUp(
       previousDue,
       newDue,
       diffAmount,
-      recordedSavings: round2(entry?.savings || 0),
-      isPaid: !!(entry && entry.paid),
+      recordedSavings,
+      shortfallAtNewRate,
+      isPaid,
+      coveredByIso,
     });
+
     catchUpTotal = round2(catchUpTotal + diffAmount);
+    pastExpectedAtNewRate = round2(pastExpectedAtNewRate + newDue);
+    if (!coveredByIso) {
+      alreadyPaidPastSavings = round2(alreadyPaidPastSavings + recordedSavings);
+    } else {
+      // If a past week was marked covered by an earlier catch-up payment, count its base as already paid
+      alreadyPaidPastSavings = round2(alreadyPaidPastSavings + previousDue);
+    }
   }
+
+  const pastShortfallTotal =
+    unpaidPastIsos.length > 0
+      ? round2(Math.max(catchUpTotal, pastExpectedAtNewRate - alreadyPaidPastSavings))
+      : round2(Math.max(0, pastExpectedAtNewRate - alreadyPaidPastSavings));
 
   const paymentWeekSharePrice = getSharePriceForWeek(config, paymentIso);
   const paymentWeekBaseDue = round2(previousShares * paymentWeekSharePrice);
@@ -480,7 +555,12 @@ export function computeShareChangeCatchUp(
     extraShares,
     pastWeeks,
     pastWeeksCount: pastWeeks.length,
+    unpaidPastWeeksCount: unpaidPastIsos.length,
+    unpaidPastIsos,
+    unpaidPastBaseTotal,
+    alreadyPaidPastSavings,
     catchUpTotal,
+    pastShortfallTotal,
     paymentWeekSharePrice,
     paymentWeekBaseDue,
     paymentWeekExtraDue,
@@ -488,6 +568,81 @@ export function computeShareChangeCatchUp(
     existingSavingsOnPaymentDay,
     suggestedTotalWithNewRate: round2(catchUpTotal + paymentWeekNewDue),
     suggestedTotalWithBaseOnly: round2(catchUpTotal + paymentWeekBaseDue),
+    suggestedFullArrearsTotal: round2(pastShortfallTotal + paymentWeekNewDue),
+  };
+}
+
+export interface ShareDeleteImpact {
+  hasEntryOnDate: boolean;
+  entrySavings: number;
+  looksLikeShareAdjustment: boolean;
+  revertedDue: number;
+  coversCount: number;
+  revertedEntry: WeeklyEntryRecord | null;
+}
+
+/**
+ * Inspect whether deleting a mistaken share-history entry leaves behind a linked catch-up
+ * savings entry on that same Friday, and compute the clean reverted entry if the user chooses
+ * to undo both together.
+ */
+export function computeShareHistoryDeletePreview(
+  member: MemberRecord,
+  memberEntries: Record<string, WeeklyEntryRecord>,
+  config: SamityConfig,
+  targetIso: string
+): ShareDeleteImpact {
+  const entry = memberEntries[targetIso] || null;
+  const remaining = sortShareHistory(member.shareHistory || []).filter(
+    (h) => h.effectiveFrom !== targetIso
+  );
+  const revertedMember: MemberRecord = {
+    ...member,
+    shareHistory: remaining.length > 0 ? remaining : member.shareHistory,
+  };
+  const revertedShares = getSharesForWeek(revertedMember, targetIso);
+  const revertedDue = round2(revertedShares * getSharePriceForWeek(config, targetIso));
+
+  if (!entry) {
+    return {
+      hasEntryOnDate: false,
+      entrySavings: 0,
+      looksLikeShareAdjustment: false,
+      revertedDue,
+      coversCount: 0,
+      revertedEntry: null,
+    };
+  }
+
+  const coversCount = Array.isArray(entry.covers) ? entry.covers.length : 0;
+  const looksLikeShareAdjustment =
+    /শেয়ার\s/.test(entry.note || '') ||
+    /→/.test(entry.note || '') ||
+    entry.savings > revertedDue ||
+    coversCount > 0;
+
+  const cleanedNote = (entry.note || '')
+    .split('|')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^শেয়ার\s/.test(part) && !part.includes('→'))
+    .join(' | ')
+    .slice(0, SCHEMA_LIMITS.NOTE_MAX);
+
+  const revertedEntry: WeeklyEntryRecord = {
+    ...entry,
+    savings: entry.paid ? revertedDue : 0,
+    covers: [],
+    arrearsFine: 0,
+    note: cleanedNote,
+  };
+
+  return {
+    hasEntryOnDate: true,
+    entrySavings: round2(entry.savings || 0),
+    looksLikeShareAdjustment,
+    revertedDue,
+    coversCount,
+    revertedEntry,
   };
 }
 

@@ -515,3 +515,81 @@ test('share history edit/delete preserves ledger page, blocks deleting last base
   assert.equal(calc.suggestedTotalWithBaseOnly, 2000);
   assert.equal(calc.suggestedTotalWithNewRate, 2300);
 });
+
+test('smart share increase handles unpaid arrears, chained increases without double counting, and linked delete preview', async () => {
+  const {
+    blankWeeklyEntry,
+    computeShareChangeCatchUp,
+    computeShareHistoryDeletePreview,
+    getSmartCatchUpFromIso,
+  } = await import('./samityMath');
+
+  const cfg: SamityConfig = { ...DEFAULT_CONFIG, startIso: '2026-11-20', sharePrice: 100 };
+  const member: MemberRecord = {
+    ...makeMember(15, 3, '2026-11-20'),
+    name: 'রহিমা',
+    shareHistory: [{ effectiveFrom: '2026-11-20', shares: 3, note: 'প্রাথমিক শেয়ার' }],
+  };
+
+  // Scenario 1: Paid Week #01 (300), MISSED Week #02 (0), increases 3->5 (+2) on Week #03 (04/12/2026)
+  const calc = computeShareChangeCatchUp(
+    member,
+    {
+      '2026-11-20': { ...blankWeeklyEntry('2026-11-20'), savings: 300, paid: true },
+    },
+    cfg,
+    '2026-11-20',
+    '2026-12-04',
+    3,
+    5
+  );
+  assert.equal(calc.unpaidPastWeeksCount, 1);
+  assert.deepEqual(calc.unpaidPastIsos, ['2026-11-27']);
+  assert.equal(calc.unpaidPastBaseTotal, 300);
+  assert.equal(calc.catchUpTotal, 400);
+  assert.equal(calc.pastShortfallTotal, 700);
+  assert.equal(calc.suggestedTotalWithNewRate, 900);
+  assert.equal(calc.suggestedFullArrearsTotal, 1200); // 300 + 1200 = 1500 = 3 weeks x 500!
+
+  // Scenario 2: Chained share increases 3->4 on 04/12, then 4->6 on 18/12
+  const chainedMember: MemberRecord = {
+    ...member,
+    currentShares: 4,
+    shareHistory: [
+      { effectiveFrom: '2026-11-20', shares: 3, note: 'প্রাথমিক শেয়ার' },
+      { effectiveFrom: '2026-12-04', shares: 4, note: 'শেয়ার বৃদ্ধি' },
+    ],
+  };
+  assert.equal(getSmartCatchUpFromIso(chainedMember, '2026-12-18', '2026-11-20'), '2026-12-04');
+
+  // Scenario 3: Smart delete preview detects linked catch-up entry + covers on 04/12
+  const impact = computeShareHistoryDeletePreview(
+    {
+      ...member,
+      currentShares: 5,
+      shareHistory: [
+        { effectiveFrom: '2026-11-20', shares: 3, note: 'প্রাথমিক শেয়ার' },
+        { effectiveFrom: '2026-12-04', shares: 5, note: 'শেয়ার বৃদ্ধি (৩→৫)' },
+      ],
+    },
+    {
+      '2026-12-04': {
+        ...blankWeeklyEntry('2026-12-04'),
+        savings: 1200,
+        paid: true,
+        covers: ['2026-11-27'],
+        note: 'শেয়ার ৩→৫ (+২): পূর্বের ১ বকেয়াসহ সমন্বয় ৳৭০০ + ০৪/১২/২০২৬ সঞ্চয়',
+      },
+    },
+    cfg,
+    '2026-12-04'
+  );
+  assert.equal(impact.hasEntryOnDate, true);
+  assert.equal(impact.looksLikeShareAdjustment, true);
+  assert.equal(impact.revertedDue, 300);
+  assert.equal(impact.coversCount, 1);
+  assert.equal(impact.revertedEntry?.savings, 300);
+  assert.deepEqual(impact.revertedEntry?.covers, []);
+  assert.equal(impact.revertedEntry?.note, '');
+});
+

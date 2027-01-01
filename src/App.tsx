@@ -30,6 +30,7 @@ import {
 import { auth, clearDriveAccessToken, googleProvider } from './firebase/config';
 import {
   addAuditLogDoc,
+  batchSaveShareChangesToFirestore,
   batchSaveWeeklyEntries,
   bulkAddMembersToFirestore,
   createLocalId,
@@ -717,6 +718,44 @@ function ChorkiApp() {
     return true;
   };
 
+  const handleBatchSaveShareChanges = async (
+    memberUpdates: MemberRecord[],
+    entryUpdates: { member: MemberRecord; entry: WeeklyEntryRecord }[],
+    auditAction: string,
+    auditDetail: string
+  ): Promise<boolean> => {
+    if (memberUpdates.length === 0 && entryUpdates.length === 0) return true;
+    if (!isDemoMode) {
+      try {
+        await batchSaveShareChangesToFirestore(
+          memberUpdates,
+          entryUpdates.map((it) => ({ memberIdNum: it.member.id, entry: it.entry }))
+        );
+      } catch (err) {
+        notify(parseFriendlyError(err), 'err');
+        return false;
+      }
+    }
+    setSamityState((prev) => {
+      const updatedMap = new Map(memberUpdates.map((m) => [m.id, m]));
+      const nextMembers =
+        memberUpdates.length > 0
+          ? prev.members.map((m) => updatedMap.get(m.id) || m)
+          : prev.members;
+      const nextEntries = { ...prev.entriesByMember };
+      for (const it of entryUpdates) {
+        const mid = memberDocId(it.member.id);
+        const map = { ...(nextEntries[mid] || {}) };
+        if (isWeeklyEntryEmpty(it.entry)) delete map[it.entry.iso];
+        else map[it.entry.iso] = { ...it.entry, updatedAtMs: Date.now() };
+        nextEntries[mid] = map;
+      }
+      return { ...prev, members: nextMembers, entriesByMember: nextEntries };
+    });
+    logAuditInBackground(auditAction, auditDetail);
+    return true;
+  };
+
   const handleSaveConfig = async (config: SamityConfig): Promise<boolean> => {
     if (!isDemoMode) {
       try {
@@ -1079,6 +1118,7 @@ function ChorkiApp() {
                 onSaveEntry={handleSaveEntry}
                 onDeleteEntry={handleDeleteEntry}
                 onBatchSaveEntries={handleBatchSaveEntries}
+                onBatchSaveShareChanges={handleBatchSaveShareChanges}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}
               />
@@ -1095,6 +1135,7 @@ function ChorkiApp() {
                 onSaveMember={handleSaveMember}
                 onDeleteMember={handleDeleteMember}
                 onBulkAddMembers={handleBulkAddMembers}
+                onBatchSaveShareChanges={handleBatchSaveShareChanges}
                 onSaveEntry={handleSaveEntry}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}
