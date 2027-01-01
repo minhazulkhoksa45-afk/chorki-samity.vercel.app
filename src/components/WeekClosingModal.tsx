@@ -11,6 +11,7 @@ export function WeekClosingModal({
   isAdmin,
   collectorName,
   onSaveClosing,
+  onToggleAutoLock,
   onClose,
 }: {
   state: SamityState;
@@ -18,7 +19,8 @@ export function WeekClosingModal({
   existingClosing?: WeekClosingRecord | null;
   isAdmin: boolean;
   collectorName: string;
-  onSaveClosing: (closing: WeekClosingRecord, isUpdate: boolean) => Promise<void>;
+  onSaveClosing: (closing: WeekClosingRecord, isUpdate: boolean) => Promise<boolean>;
+  onToggleAutoLock?: (next: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const snap = useMemo(() => computeFridayClosingSnapshot(state, iso), [state, iso]);
@@ -27,16 +29,18 @@ export function WeekClosingModal({
   );
   const [note, setNote] = useState<string>(existingClosing?.note || '');
   const [saving, setSaving] = useState(false);
+  const [togglingAuto, setTogglingAuto] = useState(false);
 
   const isLocked = !!existingClosing?.locked;
-  const canEdit = !isLocked || isAdmin;
+  const canEdit = !isLocked;
+  const autoLockEnabled = !!state.config.autoLockOnComplete;
   const countedCash = round2(Number(countedText) || 0);
   const diff = round2(countedCash - snap.expectedCash);
 
   const handleCloseWeek = async () => {
     setSaving(true);
     try {
-      await onSaveClosing(
+      const ok = await onSaveClosing(
         {
           iso,
           expectedCash: snap.expectedCash,
@@ -49,7 +53,7 @@ export function WeekClosingModal({
         },
         !!existingClosing
       );
-      onClose();
+      if (ok) onClose();
     } finally {
       setSaving(false);
     }
@@ -59,7 +63,7 @@ export function WeekClosingModal({
     if (!existingClosing || !isAdmin) return;
     setSaving(true);
     try {
-      await onSaveClosing(
+      const ok = await onSaveClosing(
         {
           ...existingClosing,
           locked: false,
@@ -67,9 +71,19 @@ export function WeekClosingModal({
         },
         true
       );
-      onClose();
+      if (ok) onClose();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleAuto = async (checked: boolean) => {
+    if (!onToggleAutoLock || !isAdmin) return;
+    setTogglingAuto(true);
+    try {
+      await onToggleAutoLock(checked);
+    } finally {
+      setTogglingAuto(false);
     }
   };
 
@@ -106,9 +120,12 @@ export function WeekClosingModal({
             <div className="p-3.5 rounded-xl bg-[#fef7e6] border border-[#f0d59a] text-xs text-[#78350f] flex items-start gap-2.5">
               <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[#b45309]" />
               <div>
-                <p className="font-semibold">এই সপ্তাহের হিসাব লক করা আছে</p>
+                <p className="font-semibold">এই সপ্তাহের সব হিসাব লক করা আছে</p>
                 <p className="mt-0.5">
-                  ক্লোজ করেছেন: {existingClosing?.closedBy || 'পরিচালক'}। {isAdmin ? 'প্রধান অ্যাডমিন হিসেবে আপনি চাইলে আনলক করতে পারেন।' : 'কোনো ভুল সংশোধনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।'}
+                  ক্লোজ করেছেন: {existingClosing?.closedBy || 'পরিচালক'}।{' '}
+                  {isAdmin
+                    ? 'কোনো পরিবর্তন করতে চাইলে আগে নিচের "সপ্তাহ আনলক করুন" বাটনে চাপুন।'
+                    : 'কোনো ভুল সংশোধনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।'}
                 </p>
               </div>
             </div>
@@ -143,7 +160,7 @@ export function WeekClosingModal({
                 disabled={!canEdit}
                 value={countedText}
                 onChange={(e) => setCountedText(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl border border-[#cbd5e1] bg-white disabled:bg-[#f4f6f9] text-base font-bold text-[#0f2744] tabular-nums-bn"
+                className="w-full h-11 px-3.5 rounded-xl border border-[#cbd5e1] bg-white disabled:bg-[#f4f6f9] disabled:text-[#64748b] text-base font-bold text-[#0f2744] tabular-nums-bn"
               />
             </div>
 
@@ -171,9 +188,25 @@ export function WeekClosingModal({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="যেমন: সব টাকা ক্যাশিয়ারের কাছে জমা দেওয়া হলো"
-                className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white disabled:bg-[#f4f6f9] text-sm text-[#111e2e]"
+                className="w-full h-10 px-3 rounded-xl border border-[#cbd5e1] bg-white disabled:bg-[#f4f6f9] disabled:text-[#64748b] text-sm text-[#111e2e]"
               />
             </div>
+
+            {isAdmin && onToggleAutoLock && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#dde3ec] bg-[#f8fafc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={togglingAuto}
+                  checked={autoLockEnabled}
+                  onChange={(e) => handleToggleAuto(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#0f766e] rounded shrink-0"
+                />
+                <span className="text-xs text-[#334155] leading-relaxed">
+                  <strong className="text-[#0f2744] block">সব আদায় সম্পন্ন হলে অটো-লক</strong>
+                  চালু থাকলে কোনো শুক্রবারে সব সক্রিয় সদস্যের আদায় শেষ হওয়ার সাথে সাথে সেই সপ্তাহ স্বয়ংক্রিয়ভাবে লক হয়ে যাবে।
+                </span>
+              </label>
+            )}
           </div>
         </div>
 
@@ -186,7 +219,7 @@ export function WeekClosingModal({
               className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl border border-[#f0d59a] bg-[#fef7e6] hover:bg-[#faeac4] text-[#78350f] text-sm font-semibold disabled:opacity-60 mr-auto"
             >
               <Unlock className="w-4 h-4" />
-              <span>সপ্তাহ আনলক করুন</span>
+              <span>{saving ? 'আনলক হচ্ছে...' : 'সপ্তাহ আনলক করুন'}</span>
             </button>
           )}
           <button
@@ -204,7 +237,7 @@ export function WeekClosingModal({
               className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white text-sm font-semibold disabled:opacity-60"
             >
               <Lock className="w-4 h-4" />
-              <span>{saving ? 'সংরক্ষণ হচ্ছে...' : isLocked ? 'আপডেট ও লক রাখুন' : 'ক্যাশ মিলিয়ে লক করুন'}</span>
+              <span>{saving ? 'সংরক্ষণ হচ্ছে...' : 'ক্যাশ মিলিয়ে লক করুন'}</span>
             </button>
           )}
         </div>

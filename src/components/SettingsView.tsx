@@ -130,6 +130,7 @@ export function SettingsView({
     finePerWeek: String(state.config.finePerWeek),
     chargePerThousand: String(state.config.chargePerThousand),
     startIso: state.config.startIso,
+    autoLockOnComplete: !!state.config.autoLockOnComplete,
   });
   const [rateEffectiveFrom, setRateEffectiveFrom] = useState<string>(() => latestFridayIso());
 
@@ -143,6 +144,7 @@ export function SettingsView({
       finePerWeek: String(state.config.finePerWeek),
       chargePerThousand: String(state.config.chargePerThousand),
       startIso: state.config.startIso,
+      autoLockOnComplete: !!state.config.autoLockOnComplete,
     });
   }, [state.config]);
 
@@ -293,6 +295,7 @@ export function SettingsView({
       finePerWeek: nextFine,
       chargePerThousand: clampNonNeg(rulesForm.chargePerThousand),
       startIso: rulesForm.startIso,
+      autoLockOnComplete: !!rulesForm.autoLockOnComplete,
       ...(nextSharePriceHistory ? { sharePriceHistory: nextSharePriceHistory } : {}),
       ...(nextFineHistory ? { fineHistory: nextFineHistory } : {}),
     };
@@ -808,6 +811,21 @@ export function SettingsView({
                 onChange={(e) => setRulesForm((f) => ({ ...f, established: e.target.value }))}
                 className="w-full h-10 px-3 rounded-lg border border-[#cbd5e1] text-sm disabled:bg-[#f4f6f9]"
               />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#dde3ec] bg-[#f8fafc] cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={rulesForm.autoLockOnComplete}
+                  onChange={(e) => setRulesForm((f) => ({ ...f, autoLockOnComplete: e.target.checked }))}
+                  className="mt-0.5 w-4 h-4 accent-[#0f766e] rounded shrink-0"
+                />
+                <span className="text-xs text-[#334155] leading-relaxed">
+                  <strong className="text-[#0f2744] block">সব আদায় সম্পন্ন হলে অটো-লক</strong>
+                  চালু থাকলে কোনো শুক্রবারে সব সক্রিয় সদস্যের আদায় শেষ হওয়ার সাথে সাথে সেই সপ্তাহ স্বয়ংক্রিয়ভাবে লক হয়ে যাবে।
+                </span>
+              </label>
             </div>
             {isAdmin && (
               <div className="sm:col-span-2">

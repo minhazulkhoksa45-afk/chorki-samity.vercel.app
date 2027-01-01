@@ -587,6 +587,10 @@ function ChorkiApp() {
     auditAction: string,
     auditDetail: string
   ): Promise<boolean> => {
+    if (samityState.weekClosings?.[entry.iso]?.locked) {
+      notify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য আদায় পেজ থেকে সপ্তাহ আনলক করুন।', 'info');
+      return false;
+    }
     const mid = memberDocId(member.id);
     const shouldDelete = isWeeklyEntryEmpty(entry);
     const previousEntry = samityState.entriesByMember[mid]?.[entry.iso];
@@ -636,6 +640,10 @@ function ChorkiApp() {
   };
 
   const handleDeleteEntry = async (member: MemberRecord, iso: string): Promise<boolean> => {
+    if (samityState.weekClosings?.[iso]?.locked) {
+      notify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য আদায় পেজ থেকে সপ্তাহ আনলক করুন।', 'info');
+      return false;
+    }
     const mid = memberDocId(member.id);
     if (!isDemoMode) {
       try {
@@ -666,6 +674,11 @@ function ChorkiApp() {
     auditAction: string,
     auditDetail: string
   ): Promise<boolean> => {
+    const lockedIso = items.find((it) => samityState.weekClosings?.[it.entry.iso]?.locked)?.entry.iso;
+    if (lockedIso) {
+      notify(`${lockedIso} তারিখের হিসাব লক করা আছে। পরিবর্তনের জন্য আগে আনলক করুন।`, 'info');
+      return false;
+    }
     if (!isDemoMode) {
       try {
         await batchSaveWeeklyEntries(
@@ -921,14 +934,14 @@ function ChorkiApp() {
     notify('নোটিশ মুছে ফেলা হয়েছে।');
   };
 
-  const handleSaveWeekClosing = async (closing: WeekClosingRecord, isUpdate: boolean): Promise<void> => {
+  const handleSaveWeekClosing = async (closing: WeekClosingRecord, isUpdate: boolean): Promise<boolean> => {
     const existsInState = !!(samityState.weekClosings && samityState.weekClosings[closing.iso]);
     if (!isDemoMode) {
       try {
         await saveWeekClosingDoc(closing, isUpdate || existsInState);
       } catch (err) {
         notify(parseFriendlyError(err), 'err');
-        return;
+        return false;
       }
     }
     setSamityState((prev) => ({
@@ -943,6 +956,7 @@ function ChorkiApp() {
       `${closing.iso} — হিসাব ৳${toBnDigits(closing.expectedCash)}, গোনা ৳${toBnDigits(closing.countedCash)}`
     );
     notify(closing.locked ? 'এই শুক্রবারের ক্যাশ ক্লোজিং সফলভাবে লক করা হয়েছে।' : 'এই শুক্রবারের হিসাব আনলক করা হয়েছে।');
+    return true;
   };
 
   const handleImportBackup = async (parsed: ReturnType<typeof parseLegacyBackupJson>): Promise<boolean> => {
@@ -1226,6 +1240,7 @@ function ChorkiApp() {
                 onBatchSaveEntries={handleBatchSaveEntries}
                 onBatchSaveShareChanges={handleBatchSaveShareChanges}
                 onSaveWeekClosing={handleSaveWeekClosing}
+                onSaveConfig={handleSaveConfig}
                 onRequestConfirm={setConfirmOpts}
                 onNotify={notify}
               />

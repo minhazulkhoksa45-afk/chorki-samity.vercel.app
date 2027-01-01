@@ -18,11 +18,13 @@ import {
 import {
   MemberRecord,
   MemberWeekStatus,
+  SamityConfig,
   SamityState,
   UnpaidWeekBreakdown,
   WeekClosingRecord,
   WeeklyEntryRecord,
 } from '../domain/types';
+import { computeFridayClosingSnapshot } from '../domain/cooperativeExtras';
 import {
   ALL_FRIDAYS,
   blankWeeklyEntry,
@@ -76,6 +78,7 @@ export function CollectionView({
   onBatchSaveEntries,
   onBatchSaveShareChanges,
   onSaveWeekClosing,
+  onSaveConfig,
   onRequestConfirm,
   onNotify,
 }: {
@@ -97,13 +100,15 @@ export function CollectionView({
     auditAction: string,
     auditDetail: string
   ) => Promise<boolean>;
-  onSaveWeekClosing?: (closing: WeekClosingRecord, isUpdate: boolean) => Promise<void>;
+  onSaveWeekClosing?: (closing: WeekClosingRecord, isUpdate: boolean) => Promise<boolean>;
+  onSaveConfig?: (config: SamityConfig) => Promise<boolean>;
   onRequestConfirm: (opts: ConfirmOptions) => void;
   onNotify: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const fridayInfo = FRI_BY_ISO[selectedFridayIso] || ALL_FRIDAYS[0];
   const existingClosing = state.weekClosings?.[selectedFridayIso] || null;
-  const isWeekLockedForMe = !!existingClosing?.locked && !isAdmin;
+  const isWeekLocked = !!existingClosing?.locked;
+  const isWeekLockedForMe = isWeekLocked;
   const [selectedMonth, setSelectedMonth] = useState(fridayInfo.monthKey);
 
   React.useEffect(() => {
@@ -240,10 +245,57 @@ export function CollectionView({
     if (next) onSelectFriday(next.iso);
   };
 
+  const tryAutoLockAfterSave = async (
+    updatedItems: { member: MemberRecord; entry: WeeklyEntryRecord }[]
+  ) => {
+    if (!state.config.autoLockOnComplete || !onSaveWeekClosing || existingClosing?.locked) return;
+    if (rows.length === 0) return;
+    const updatedMap = new Map<number, WeeklyEntryRecord>(
+      updatedItems.map((it) => [it.member.id, it.entry])
+    );
+    const allNowPaid = rows.every((r) => {
+      const nextEntry = updatedMap.get(r.member.id);
+      if (nextEntry) return !!nextEntry.paid;
+      return r.status.isPaid;
+    });
+    if (!allNowPaid) return;
+
+    const nextEntriesByMember: SamityState['entriesByMember'] = { ...state.entriesByMember };
+    for (const it of updatedItems) {
+      const mid = memberDocId(it.member.id);
+      nextEntriesByMember[mid] = {
+        ...(nextEntriesByMember[mid] || {}),
+        [it.entry.iso]: it.entry,
+      };
+    }
+    const snap = computeFridayClosingSnapshot(
+      { ...state, entriesByMember: nextEntriesByMember },
+      selectedFridayIso
+    );
+    await onSaveWeekClosing(
+      {
+        iso: selectedFridayIso,
+        expectedCash: snap.expectedCash,
+        countedCash: snap.expectedCash,
+        diff: 0,
+        note: 'সবার আদায় সম্পন্ন হওয়ায় অটো-লক হয়েছে',
+        locked: true,
+        closedBy: `${collectorName} (অটো-লক)`,
+        closedAtMs: existingClosing?.closedAtMs || Date.now(),
+      },
+      !!existingClosing
+    );
+  };
+
   // CRITICAL: Single-member single-Friday tick (NEVER touches other members or prior weeks!)
   const handleToggleSingleTick = async (member: MemberRecord, status: MemberWeekStatus) => {
     if (isWeekLockedForMe) {
-      onNotify('এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।', 'info');
+      onNotify(
+        isAdmin
+          ? 'এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য আগে উপরের "বিস্তারিত / আনলক" থেকে আনলক করুন।'
+          : 'এই শুক্রবারের হিসাব লক করা আছে। পরিবর্তনের জন্য প্রধান অ্যাডমিনকে আনলক করতে বলুন।',
+        'info'
+      );
       return;
     }
     if (status.coveredByIso) {
@@ -293,6 +345,7 @@ export function CollectionView({
         if (ok) {
           setSelectedArrearsByMember((prev) => ({ ...prev, [member.id]: [] }));
           onNotify(`${member.name}-এর আদায় সংরক্ষিত হয়েছে${extraLabel}`);
+          await tryAutoLockAfterSave([{ member, entry: next }]);
         }
       }
     } finally {
@@ -319,6 +372,10 @@ export function CollectionView({
     existingEntry: WeeklyEntryRecord | null,
     arrearsFinePaid?: number
   ) => {
+    if (isWeekLockedForMe) {
+      onNotify('এই শুক্রবারের হিসাব লক করা আছে। জরিমানা মাফ পরিবর্তনের জন্য আগে সপ্তাহ আনলক করুন।', 'info');
+      return;
+    }
     setWaiverModal({ member, weekIso, weekLabel, baseFine, existingEntry, arrearsFinePaid });
     const existingWaive = existingEntry?.fineWaived
       ? baseFine
@@ -329,6 +386,10 @@ export function CollectionView({
 
   const submitWaiver = async (overrideAmount?: number) => {
     if (!waiverModal) return;
+    if (state.weekClosings?.[waiverModal.weekIso]?.locked) {
+      onNotify('এই সপ্তাহের হিসাব লক করা আছে। পরিবর্তনের জন্য আগে আনলক করুন।', 'info');
+      return;
+    }
     const { member, weekIso, weekLabel, baseFine, existingEntry, arrearsFinePaid } = waiverModal;
     const amount = overrideAmount !== undefined ? overrideAmount : clampNonNeg(waiverAmountInput);
     const clamped = Math.min(baseFine, amount);
@@ -447,12 +508,17 @@ export function CollectionView({
         if (!ok) return;
         setUndoSnapshot({ label: `${fridayInfo.bnDate} বাল্ক আদায়`, items: snapshot });
         onNotify(`${toBnDigits(nextItems.length)} জন সদস্যের আদায় সংরক্ষিত হয়েছে।`);
+        await tryAutoLockAfterSave(nextItems);
       },
     });
   };
 
   const handleUndoBulk = async () => {
     if (!undoSnapshot) return;
+    if (isWeekLockedForMe) {
+      onNotify('এই শুক্রবারের হিসাব লক করা আছে। পূর্বাবস্থায় ফেরাতে আগে সপ্তাহ আনলক করুন।', 'info');
+      return;
+    }
     const snap = undoSnapshot;
     const ok = await onBatchSaveEntries(
       snap.items,
@@ -699,11 +765,12 @@ export function CollectionView({
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <button
                         type="button"
-                        disabled={busyId === member.id}
+                        disabled={busyId === member.id || isWeekLocked}
+                        title={isWeekLocked ? 'সপ্তাহ লক করা আছে — পরিবর্তনের জন্য আগে আনলক করুন' : undefined}
                         aria-label={`${member.name} — ${fridayInfo.bnDate} আদায় ${status.isPaid ? 'বাতিল করুন' : 'নিশ্চিত করুন'}`}
                         aria-pressed={status.isPaid}
                         onClick={() => handleToggleSingleTick(member, status)}
-                        className={`mt-0.5 w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors ${
+                        className={`mt-0.5 w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${
                           status.isPaid
                             ? 'bg-[#0f766e] border-[#0f766e] text-white'
                             : 'bg-white border-[#9cb0a3] text-transparent hover:border-[#0f766e]'
@@ -814,6 +881,7 @@ export function CollectionView({
                       {status.baseFine > 0 && !status.coveredByIso && (
                         <button
                           type="button"
+                          disabled={isWeekLocked}
                           onClick={() =>
                             openWaiverModal(
                               member,
@@ -824,7 +892,7 @@ export function CollectionView({
                               status.arrearsFinePaid
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#92400e] hover:bg-[#fef7e6] transition-colors whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg border border-[#cbd5e1] bg-white text-xs font-semibold text-[#92400e] hover:bg-[#fef7e6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                         >
                           {status.fineWaived || status.waivedAmount > 0 ? 'মাফ সংশোধন' : 'জরিমানা মাফ'}
                         </button>
@@ -876,68 +944,70 @@ export function CollectionView({
                               className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                             >
                               <label className={`flex items-start gap-2.5 min-w-0 ${isAutoJoining ? 'cursor-default' : 'cursor-pointer'}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={isAutoJoining}
-                                  onChange={() => toggleArrearSelection(member.id, w.iso)}
-                                  className="mt-1 w-4 h-4 accent-[#0f766e] rounded shrink-0 disabled:opacity-75"
-                                />
-                                <span className="text-xs text-[#111e2e] tabular-nums-bn leading-relaxed">
-                                  <strong>সপ্তাহ #{w.bnSerial} ({w.bnDate})</strong> · {toBnDigits(w.sharesOnWeek)} শেয়ার · সঞ্চয় {formatBnMoney(w.savingsDue)} · জরিমানা{' '}
-                                  {w.isPreJoining ? (
-                                    <strong className="text-[#0f766e]">৳০ (জরিমানা ব্যতিত · যোগদানের আগে)</strong>
-                                  ) : (
-                                    <strong className={w.netFine > 0 ? 'text-[#b91c1c]' : 'text-[#0f766e]'}>
-                                      {w.fineWaived
-                                        ? 'সম্পূর্ণ মাফ'
-                                        : w.waivedAmount > 0
-                                          ? `${formatBnMoney(w.netFine)} (মাফ ${formatBnMoney(w.waivedAmount)})`
-                                          : formatBnMoney(w.netFine)}
-                                    </strong>
-                                  )}
-                                  {w.waiveNote && (
-                                    <span className="text-[#607387] block">কারণ: {w.waiveNote}</span>
-                                  )}
-                                </span>
-                              </label>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={isAutoJoining || isWeekLocked}
+                                    onChange={() => toggleArrearSelection(member.id, w.iso)}
+                                    className="mt-1 w-4 h-4 accent-[#0f766e] rounded shrink-0 disabled:opacity-60"
+                                  />
+                                  <span className="text-xs text-[#111e2e] tabular-nums-bn leading-relaxed">
+                                    <strong>সপ্তাহ #{w.bnSerial} ({w.bnDate})</strong> · {toBnDigits(w.sharesOnWeek)} শেয়ার · সঞ্চয় {formatBnMoney(w.savingsDue)} · জরিমানা{' '}
+                                    {w.isPreJoining ? (
+                                      <strong className="text-[#0f766e]">৳০ (জরিমানা ব্যতিত · যোগদানের আগে)</strong>
+                                    ) : (
+                                      <strong className={w.netFine > 0 ? 'text-[#b91c1c]' : 'text-[#0f766e]'}>
+                                        {w.fineWaived
+                                          ? 'সম্পূর্ণ মাফ'
+                                          : w.waivedAmount > 0
+                                            ? `${formatBnMoney(w.netFine)} (মাফ ${formatBnMoney(w.waivedAmount)})`
+                                            : formatBnMoney(w.netFine)}
+                                      </strong>
+                                    )}
+                                    {w.waiveNote && (
+                                      <span className="text-[#607387] block">কারণ: {w.waiveNote}</span>
+                                    )}
+                                  </span>
+                                </label>
 
-                              {!w.isPreJoining && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openWaiverModal(
-                                      member,
-                                      w.iso,
-                                      `#${w.bnSerial} (${w.bnDate})`,
-                                      w.baseFine,
-                                      existingPrevEntry
-                                    )
-                                  }
-                                  className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fef7e6] text-xs font-semibold text-[#78350f] hover:bg-[#f6e8bd] transition-colors whitespace-nowrap"
-                                >
-                                  {w.fineWaived || w.waivedAmount > 0 ? 'মাফ পরিবর্তন' : 'এই সপ্তাহের জরিমানা মাফ'}
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {selectedArrears.length > 0 && !status.isPaidSelf && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <span className="text-xs text-[#334155] tabular-nums-bn">
-                            নির্বাচিত {toBnDigits(selectedArrears.length)}টি বকেয়া + এই সপ্তাহ মোট: <strong>{formatBnMoney(totalToCollectNow)}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSingleTick(member, status)}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] transition-colors whitespace-nowrap"
-                          >
-                            নির্বাচিত সপ্তাহসহ আদায় করুন
-                          </button>
+                                {!w.isPreJoining && (
+                                  <button
+                                    type="button"
+                                    disabled={!!state.weekClosings?.[w.iso]?.locked}
+                                    onClick={() =>
+                                      openWaiverModal(
+                                        member,
+                                        w.iso,
+                                        `#${w.bnSerial} (${w.bnDate})`,
+                                        w.baseFine,
+                                        existingPrevEntry
+                                      )
+                                    }
+                                    className="self-start sm:self-center px-3 py-1 rounded-lg border border-[#d6c289] bg-[#fef7e6] text-xs font-semibold text-[#78350f] hover:bg-[#f6e8bd] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                                  >
+                                    {w.fineWaived || w.waivedAmount > 0 ? 'মাফ পরিবর্তন' : 'এই সপ্তাহের জরিমানা মাফ'}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
-                      )}
+
+                        {selectedArrears.length > 0 && !status.isPaidSelf && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <span className="text-xs text-[#334155] tabular-nums-bn">
+                              নির্বাচিত {toBnDigits(selectedArrears.length)}টি বকেয়া + এই সপ্তাহ মোট: <strong>{formatBnMoney(totalToCollectNow)}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isWeekLocked}
+                              onClick={() => handleToggleSingleTick(member, status)}
+                              className="px-3.5 py-1.5 rounded-lg bg-[#0f766e] text-white text-xs font-semibold hover:bg-[#0f2744] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                            >
+                              নির্বাচিত সপ্তাহসহ আদায় করুন
+                            </button>
+                          </div>
+                        )}
                     </div>
                   )}
                 </li>
@@ -1277,6 +1347,21 @@ export function CollectionView({
           isAdmin={isAdmin}
           collectorName={collectorName}
           onSaveClosing={onSaveWeekClosing}
+          onToggleAutoLock={
+            onSaveConfig
+              ? async (next) => {
+                  const ok = await onSaveConfig({ ...state.config, autoLockOnComplete: next });
+                  if (ok) {
+                    onNotify(
+                      next
+                        ? 'অটো-লক চালু হয়েছে: সবার আদায় শেষ হলেই সপ্তাহ লক হয়ে যাবে।'
+                        : 'অটো-লক বন্ধ করা হয়েছে।'
+                    );
+                  }
+                  return ok;
+                }
+              : undefined
+          }
           onClose={() => setShowClosingModal(false)}
         />
       )}

@@ -32,6 +32,7 @@ export interface SamityConfig {
   startIso: string; // YYYY-MM-DD
   sharePriceHistory?: RateHistoryEntry[];
   fineHistory?: RateHistoryEntry[];
+  autoLockOnComplete?: boolean;
 }
 
 export interface OfficerRecord {

@@ -279,6 +279,7 @@ function parseConfigSnap(cfgRes: Awaited<ReturnType<typeof getDoc>> | null): Sam
       startIso: isValidIso(d.startIso) ? d.startIso : DEFAULT_CONFIG.startIso,
       ...(sharePriceHistory ? { sharePriceHistory } : {}),
       ...(fineHistory ? { fineHistory } : {}),
+      ...(typeof d.autoLockOnComplete === 'boolean' ? { autoLockOnComplete: d.autoLockOnComplete } : {}),
     };
   }
   return config;
@@ -467,13 +468,15 @@ async function fetchAllPaginated(
  */
 export async function loadStaffSamityStateFromCache(): Promise<SamityState | null> {
   try {
-    const [cfgRes, offRes, memRes, entriesRes, expRes, logRes] = await Promise.all([
+    const [cfgRes, offRes, memRes, entriesRes, expRes, logRes, noticeRes, closingRes] = await Promise.all([
       getDocFromCache(doc(db, 'samity', 'config')).catch(() => null),
       getDocsFromCache(query(collection(db, 'officers'), limit(200))).catch(() => null),
       getDocsFromCache(query(collection(db, 'members'), limit(1000))).catch(() => null),
       getDocsFromCache(query(collectionGroup(db, 'entries'))).catch(() => null),
       getDocsFromCache(query(collection(db, 'expenses'))).catch(() => null),
       getDocsFromCache(query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(80))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'notices'), limit(100))).catch(() => null),
+      getDocsFromCache(query(collection(db, 'weekClosings'), limit(260))).catch(() => null),
     ]);
     if (!memRes || memRes.empty) return null;
     return parseStaffDocs(
@@ -482,7 +485,9 @@ export async function loadStaffSamityStateFromCache(): Promise<SamityState | nul
       memRes.docs,
       entriesRes ? entriesRes.docs : [],
       expRes ? expRes.docs : [],
-      logRes ? logRes.docs : []
+      logRes ? logRes.docs : [],
+      noticeRes ? noticeRes.docs : [],
+      closingRes ? closingRes.docs : []
     );
   } catch {
     return null;
@@ -674,6 +679,7 @@ export async function saveConfigDoc(config: SamityConfig): Promise<void> {
     startIso: isValidIso(config.startIso) ? config.startIso : DEFAULT_CONFIG.startIso,
     ...(sharePriceHistory ? { sharePriceHistory } : {}),
     ...(fineHistory ? { fineHistory } : {}),
+    ...(typeof config.autoLockOnComplete === 'boolean' ? { autoLockOnComplete: config.autoLockOnComplete } : {}),
     updatedAt: serverTimestamp(),
     updatedBy: uid,
   };
@@ -1523,31 +1529,35 @@ export async function saveWeekClosingDoc(
 ): Promise<void> {
   const uid = requireUid();
   const ref = doc(db, 'weekClosings', closing.iso);
+  const updatePayload = {
+    expectedCash: round2(closing.expectedCash),
+    countedCash: round2(closing.countedCash),
+    diff: round2(closing.diff),
+    note: closing.note.trim().slice(0, SCHEMA_LIMITS.CLOSING_NOTE_MAX),
+    locked: !!closing.locked,
+    closedBy: closing.closedBy.trim().slice(0, 80),
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  };
+  const createPayload = {
+    iso: closing.iso,
+    ...updatePayload,
+    closedAt: serverTimestamp(),
+  };
   try {
     if (isUpdate) {
-      await updateDoc(ref, {
-        expectedCash: round2(closing.expectedCash),
-        countedCash: round2(closing.countedCash),
-        diff: round2(closing.diff),
-        note: closing.note.trim().slice(0, SCHEMA_LIMITS.CLOSING_NOTE_MAX),
-        locked: !!closing.locked,
-        closedBy: closing.closedBy.trim().slice(0, 80),
-        updatedAt: serverTimestamp(),
-        updatedBy: uid,
-      });
+      try {
+        await updateDoc(ref, updatePayload);
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === 'not-found') {
+          await setDoc(ref, createPayload);
+        } else {
+          throw err;
+        }
+      }
     } else {
-      await setDoc(ref, {
-        iso: closing.iso,
-        expectedCash: round2(closing.expectedCash),
-        countedCash: round2(closing.countedCash),
-        diff: round2(closing.diff),
-        note: closing.note.trim().slice(0, SCHEMA_LIMITS.CLOSING_NOTE_MAX),
-        locked: !!closing.locked,
-        closedBy: closing.closedBy.trim().slice(0, 80),
-        closedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        updatedBy: uid,
-      });
+      await setDoc(ref, createPayload);
     }
   } catch (err) {
     handleFirestoreError(err, isUpdate ? OperationType.UPDATE : OperationType.CREATE, `weekClosings/${closing.iso}`);
